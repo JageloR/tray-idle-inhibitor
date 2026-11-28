@@ -1,34 +1,37 @@
-# tray-idle-inhibitor — пример конфигурации.
+# tray-idle-inhibitor — example configuration.
 #
-# Системный файл `/etc/xdg/tray-idle-inhibitor/config.toml` действует для всех
-# пользователей. Свои настройки кладите в
-# `~/.config/tray-idle-inhibitor/config.toml`: там достаточно указать только те
-# ключи, которые хотите изменить, остальные возьмутся из системного файла или
-# из значений по умолчанию.
+# English reference: README.md. Русская справка: README.ru.md.
 #
-# Конфиг читается один раз при запуске. После правки перезапустите программу.
-# Флаги командной строки (--auto, --start-on, -i) сильнее конфига.
+# Both files are optional. The system file
+# /etc/xdg/tray-idle-inhibitor/config.toml applies to all users; put your own
+# settings in ~/.config/tray-idle-inhibitor/config.toml and list only the keys
+# you change — the rest is inherited from the system file or the defaults.
+#
+# The config is read once at start: restart the program after editing.
+# Command-line flags (--auto, --start-on, -i) override the config.
 
-# Включать инхибитор при воспроизведении медиа (MPRIS через playerctl).
-# Эквивалент запуска с --auto.
+# Keep the inhibitor on while media is playing (MPRIS via playerctl).
+# Same as --auto.
 auto = false
 
-# Держать инхибитор с самого запуска (чашка вместо луны).
+# Start with the inhibitor already on (cup instead of moon).
+# Same as --start-on.
 start_on = false
 
-# Как часто проверять медиа и перечитывать цвет панели, секунды (>= 1).
+# Poll period for media and panel colour, seconds (>= 1).
 interval_secs = 5
 
 [color]
-# theme — цвет шрифта активной темы панели (по умолчанию),
-#         иначе чёрный/белый по контрасту с фоном панели;
-# auto  — всегда чёрный/белый по контрасту с фоном панели, тема не читается;
-# fixed — всегда color.fg.
+# theme — text colour of the active panel theme (default), otherwise
+#         black or white by contrast with the panel background;
+# auto  — always black or white by contrast with the panel background,
+#         the theme is not read;
+# fixed — always color.fg.
 mode = "theme"
 
-# Тема LXQt, из которой брать цвет, вместо активной из ~/.config/lxqt/lxqt.conf.
-# Позволяет не зависеть от темы панели и lxqt-panel. Пусто — активная тема.
+# LXQt theme name to take the colour from instead of the active one in
+# ~/.config/lxqt/lxqt.conf. Empty — the active theme.
 theme = ""
 
-# Цвет иконки для mode = "fixed", формат #rrggbb.
+# Icon colour for mode = "fixed", #rrggbb.
 fg = "#ffffff"

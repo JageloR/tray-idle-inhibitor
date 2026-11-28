@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-11-28
+
+The example config speaks English; its comments were trimmed to the essentials.
+
+### Changed
+
+- `config.toml` (shipped as `config.toml.example`) now has English comments and
+  a header pointing to `README.md` and `README.ru.md`; the full key table stays
+  in both READMEs, so the file no longer duplicates it.
+- The example is now covered by a test: its values must equal the built-in
+  defaults, otherwise the documentation would lie about them (22 tests).
+
 ## [0.1.3] - 2026-11-28
 
 English documentation became primary; the help text follows the locale.
@@ -19,7 +31,7 @@ English documentation became primary; the help text follows the locale.
   Russian ones are kept as `README.ru.md` and `CHANGELOG.ru.md`.
 - `--help` follows the locale: Russian under `ru_*` locales, English otherwise.
   Tray labels and config diagnostics are translated the same way. The help text
-  moved into `src/locale.rs` and is covered by tests (21 tests in total).
+  moved into `src/locale.rs` and is covered by tests.
 - The package installs both README/CHANGELOG languages and `DESIGN.md` under
   `/usr/share/doc/tray-idle-inhibitor/`.
 

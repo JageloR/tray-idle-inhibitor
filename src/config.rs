@@ -234,6 +234,16 @@ mod tests {
         cfg
     }
 
+    /// Пример config.toml в репозитории должен повторять встроенные значения:
+    /// пакет его не ставит, и расхождение делало бы документацию ложной.
+    #[test]
+    fn example_config_matches_defaults() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("config.toml");
+        let text = std::fs::read_to_string(&path).expect("config.toml в корне проекта");
+        let cfg = merged(&text);
+        assert_eq!(cfg, Config::default(), "{}", path.display());
+    }
+
     #[test]
     fn user_keys_override_defaults() {
         let cfg = merged(

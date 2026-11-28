@@ -116,7 +116,8 @@ Keys:
 | `color.theme` | — | Name of the LXQt theme to take the colour from instead of the active one from `lxqt.conf`. Lets the icon be independent of the panel theme and `lxqt-panel`. |
 | `color.fg` | `"#ffffff"` | Icon colour for `mode = "fixed"`, `#rrggbb`. |
 
-An annotated example is `config.toml` in the repository. An unknown key or a
+An annotated example is `config.toml` in the repository (comments in English;
+the Russian reference is [README.ru.md](README.ru.md)). An unknown key or a
 wrong type rejects the whole file (the reason goes to stderr) and the program
 continues on the remaining layers and defaults. A bad value of a single key
 (`mode = "rainbow"`, `fg = "white"`, `interval_secs = 0`) does not reject the
@@ -267,7 +268,7 @@ X-LXQt-Need-Tray=true
 
 ## What has been verified
 
-* `cargo test` — 21 tests (colour, contrast, qss/palette/icon parsing, config
+* `cargo test` — 22 tests (colour, contrast, qss/palette/icon parsing, config
   merging, single instance and refusal when the lock file is unavailable, the
   "manual beats auto" rule, help selection by locale).
 * Creating the wayland inhibitor: under `WAYLAND_DEBUG=1` the requests go in
