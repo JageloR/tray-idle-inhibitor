@@ -9,12 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-11-28
+
+English documentation became primary; the help text follows the locale.
+
 ### Added
 
 - English `README.md` and `CHANGELOG.md` are now the primary documents; the
   Russian ones are kept as `README.ru.md` and `CHANGELOG.ru.md`.
 - `--help` follows the locale: Russian under `ru_*` locales, English otherwise.
-  The help text moved into `src/locale.rs` and is covered by a test.
+  Tray labels and config diagnostics are translated the same way. The help text
+  moved into `src/locale.rs` and is covered by tests (21 tests in total).
+- The package installs both README/CHANGELOG languages and `DESIGN.md` under
+  `/usr/share/doc/tray-idle-inhibitor/`.
+
+### Fixed
+
+- `--help` and `--version` no longer load the config: before, a notice about an
+  applied system config was printed above the help text.
 
 ## [0.1.2] - 2026-11-26
 
