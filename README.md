@@ -1,201 +1,215 @@
 # tray-idle-inhibitor
 
-Апплет системного трея (StatusNotifierItem) для labwc / LXQt на Wayland: не даёт
-системе уснуть, как модуль `idle_inhibitor` в Waybar, но без бара.
+A StatusNotifierItem tray applet for labwc / LXQt on Wayland: keeps the system
+from going to sleep, like Waybar's `idle_inhibitor` module but without the bar.
 
-| Состояние | Иконка |
+Русская версия: [README.ru.md](README.ru.md).
+
+| State | Icon |
 |---|---|
-| инхибитор включён | чашка бодрящего напитка |
-| сон разрешён | луна с «z» |
-| включено автоматически (медиа) | та же чашка |
+| inhibitor on | a cup of something bracing |
+| sleep allowed | a moon with "z" |
+| enabled automatically (media) | the same cup |
 
-ЛКМ по иконке — включить/выключить. ПКМ — меню (статус, переключить, выход).
+Left click on the icon — toggle. Right click — menu (status, toggle, quit).
 
-Почему программа устроена именно так и что стоит знать, если соберётесь её
-доработать, — в [docs/DESIGN.md](docs/DESIGN.md).
+Why the program is built this way and what to know before changing it —
+[docs/DESIGN.md](docs/DESIGN.md).
 
-Документация, `--help` и меню трея — на русском языке.
+`--help` follows the locale: Russian under a Russian locale, English otherwise.
+The tray menu and status strings are English.
 
-## Скриншот
+## Screenshot
 
 <p>
-  <img src="docs/sleep.png" width="22" alt="сон разрешён">
-  <img src="docs/inhibit.png" width="22" alt="инхибитор включён">
+  <img src="docs/sleep.png" width="22" alt="sleep allowed">
+  <img src="docs/inhibit.png" width="22" alt="inhibitor on">
 </p>
 
-Слева — «сон разрешён» (луна), справа — «инхибитор включён» (чашка). Это
-точные иконки 22×22, которые программа отдаёт трею; цвет берётся из активной
-темы панели, `--dump-icons` сохраняет те же файлы для проверки.
+Left — "sleep allowed" (moon), right — "inhibitor on" (cup). These are the exact
+22×22 icons the program gives to the tray; the colour comes from the active panel
+theme, and `--dump-icons` saves the same files for checking.
 
-## Как держится инхибитор
+## How the inhibitor is held
 
-Одновременно в двух местах, чтобы его видели и композитор, и logind:
+In two places at once, so that both the compositor and logind see it:
 
-1. **wayland** — своя поверхность с прозрачным буфером 1×1 (`memfd`) и
+1. **wayland** — an own surface with a transparent 1×1 buffer (`memfd`) and
    `zwp_idle_inhibit_manager_v1.create_inhibitor`.
-   wlroots учитывает инхибитор только для поверхности с привязанным буфером:
-   пустую поверхность без буфера он пропускает.
+   wlroots takes an inhibitor into account only for a surface with an attached
+   buffer: an empty surface without a buffer is skipped.
 2. **logind** — `org.freedesktop.login1.Manager.Inhibit("idle", …, "block")`.
-   Блокировка живёт, пока открыт файловый дескриптор из ответа D-Bus.
-   Именно этот инхибитор виден в `systemd-inhibit --list` и в `BlockInhibited`.
+   The lock lives as long as the file descriptor returned over D-Bus is open.
+   This is the inhibitor that shows up in `systemd-inhibit --list` and in
+   `BlockInhibited`.
 
-Оба поднимаются и снимаются одной операцией (`Hold` в `src/main.rs`), поэтому
-иконка и реальное состояние не расходятся.
+Both are raised and released in one operation (`Hold` in `src/main.rs`), so the
+icon and the real state never disagree.
 
-## Медиа (как в GNOME Caffeine)
+## Media (like GNOME Caffeine)
 
-`--auto` опрашивает MPRIS через `playerctl --all-players status` раз в `-i` секунд
-и включает инхибитор, пока что-то играет: `want = manual || (auto && playing && !suppressed)`.
+`--auto` polls MPRIS via `playerctl --all-players status` every `-i` seconds and
+keeps the inhibitor on while something is playing:
+`want = manual || (auto && playing && !suppressed)`.
 
-Ручное включение работает независимо от медиа. Ручное выключение приостанавливает
-`auto`, пока медиа не остановится: на паузе или после конца воспроизведения
-подавление снимается, и когда медиа заиграет снова, инхибитор поднимется сам.
-Если `playerctl` не установлен или не запускается, причина один раз пишется
-в stderr, а `--auto` продолжает работать без медиа.
+Manual switching works independently of media. A manual "off" holds `auto` back
+until playback stops: on pause or at the end of playback the suppression is
+cleared, and when media starts again the inhibitor rises by itself. If
+`playerctl` is missing or fails to start, the reason is printed to stderr once
+and `--auto` keeps working without media.
 
-## Опции
+## Options
 
 ```
-    --auto             включать инхибитор при воспроизведении медиа (MPRIS)
-    --start-on         включить инхибитор при старте
--i, --interval <СЕК>   как часто проверять медиа и цвет панели (по умолчанию 5)
-    --dump-icons       сохранить иконки в текущий каталог и выйти
--h, --help             справка
--V, --version          версия программы
+    --auto             keep the inhibitor on while media is playing (MPRIS)
+    --start-on         start with the inhibitor already on
+-i, --interval <SEC>   how often to poll media and panel colour (default 5)
+    --dump-icons       save the icons into the current directory and exit
+-h, --help             show help (Russian only under a Russian locale)
+-V, --version          show the program version
 ```
 
-Второй экземпляр не запускается. Программа берёт `flock` на
-`$XDG_RUNTIME_DIR/tray-idle-inhibitor.lock` (без `XDG_RUNTIME_DIR` —
-`/tmp/tray-idle-inhibitor-<uid>.lock`); если блокировка занята, печатается
-`уже запущен (pid N)` и процесс выходит с кодом 0. Блокировку снимает ядро при
-завершении процесса, поэтому протухший lock-файл не блокирует следующий запуск.
-Проверка не зависит от того, из какого пути запущен бинарник. Если файл
-блокировки недоступен (каталог не существует или не пишется), программа
-предупреждает в stderr и продолжает работу без защиты от дублей — молча
-отказываться запуститься хуже.
+`--help` follows the locale: with `LANG`/`LC_ALL` set to `ru_*` the help is
+Russian, every other locale gets English.
 
-Флаги командной строки сильнее конфига: `--auto` и `--start-on` включают
-соответствующую настройку, `-i` перекрывает `interval_secs`. `start_on` и `auto`
-совместимы: с обоими инхибитор держится с запуска, а медиа лишь не даёт ему
-отпуститься, пока что-то играет.
+A second instance does not start. The program takes a `flock` on
+`$XDG_RUNTIME_DIR/tray-idle-inhibitor.lock` (without `XDG_RUNTIME_DIR` —
+`/tmp/tray-idle-inhibitor-<uid>.lock`); if the lock is taken, it prints
+`already running (pid N)` and exits with status 0. The kernel releases the lock
+when the process ends, so a stale lock file never blocks the next start. The
+check does not depend on where the binary was launched from. If the lock file is
+unavailable (directory missing or not writable), the program warns on stderr and
+runs without duplicate protection — silently refusing to start would be worse.
 
-## Конфигурация
+Command-line flags override the config: `--auto` and `--start-on` switch the
+corresponding setting on, `-i` overrides `interval_secs`. `start_on` and `auto`
+are compatible: with both, the inhibitor is held from start and media only keeps
+it from being released while something plays.
 
-Два файла TOML, оба необязательные:
+## Configuration
 
-1. `/etc/xdg/tray-idle-inhibitor/config.toml` — системные значения по умолчанию
-   (точнее: первый существующий файл из `XDG_CONFIG_DIRS`, а не первый каталог
-   переменной);
-2. `~/.config/tray-idle-inhibitor/config.toml` — пользовательский
-   (`XDG_CONFIG_HOME`, если задан). Достаточно указать только изменяемые ключи:
-   остальные наследуются из системного файла, вложенная секция `[color]`
-   сливается по ключам.
+Two TOML files, both optional:
 
-`/etc/tray-idle-inhibitor/config` не используется: по XDG Base Directory
-конфиги приложения кладутся в `$XDG_CONFIG_DIRS/<приложение>/`, иначе пакетные
-менеджеры и `~/.config` перестают быть предсказуемыми.
+1. `/etc/xdg/tray-idle-inhibitor/config.toml` — system-wide defaults (more
+   precisely: the first existing file from `XDG_CONFIG_DIRS`, not the first
+   directory of the variable);
+2. `~/.config/tray-idle-inhibitor/config.toml` — user settings
+   (`XDG_CONFIG_HOME` if set). Only changed keys are needed: the rest is
+   inherited from the system file, and the nested `[color]` section is merged
+   key by key.
 
-Пакет кладёт рядом только пример `config.toml.example`: системный файл
-создаётся вручную, если нужны настройки, общие для всех пользователей.
+`/etc/tray-idle-inhibitor/config` is not used: per the XDG Base Directory spec,
+application configs live in `$XDG_CONFIG_DIRS/<application>/`, otherwise package
+managers and `~/.config` stop being predictable.
 
-Ключи:
+The package ships only an example next to it, `config.toml.example`: the system
+file is created by hand when settings shared by all users are needed.
 
-| Ключ | По умолчанию | Смысл |
-|------|--------------|-------|
-| `auto` | `false` | То же, что `--auto`: включать инхибитор, пока играет медиа. |
-| `start_on` | `false` | То же, что `--start-on`: держать инхибитор с запуска. |
-| `interval_secs` | `5` | Период проверки медиа и перечитывания цвета, `>= 1`. |
-| `color.mode` | `"theme"` | `theme` — цвет шрифта темы панели (иначе по контрасту), `auto` — только по контрасту к фону, `fixed` — цвет `fg`. |
-| `color.theme` | — | Имя темы LXQt, из которой брать цвет, вместо активной из `lxqt.conf`. Позволяет не зависеть от темы панели и от `lxqt-panel`. |
-| `color.fg` | `"#ffffff"` | Цвет иконки для `mode = "fixed"`, формат `#rrggbb`. |
+Keys:
 
-Пример с комментариями — файл `config.toml` в репозитории. Неизвестный ключ или
-неверный тип отбрасывает файл целиком (в stderr пишется причина), программа
-продолжает работу на остальных слоях и значениях по умолчанию. Неверное
-значение отдельного ключа (`mode = "rainbow"`, `fg = "white"`,
-`interval_secs = 0`) не отбрасывает файл: ключ игнорируется с предупреждением.
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `auto` | `false` | Same as `--auto`: keep the inhibitor on while media plays. |
+| `start_on` | `false` | Same as `--start-on`: hold the inhibitor from start. |
+| `interval_secs` | `5` | Poll period for media and colour re-read, `>= 1`. |
+| `color.mode` | `"theme"` | `theme` — panel theme text colour (otherwise contrast), `auto` — contrast to the panel background only, `fixed` — use `fg`. |
+| `color.theme` | — | Name of the LXQt theme to take the colour from instead of the active one from `lxqt.conf`. Lets the icon be independent of the panel theme and `lxqt-panel`. |
+| `color.fg` | `"#ffffff"` | Icon colour for `mode = "fixed"`, `#rrggbb`. |
 
-Конфиг читается один раз при запуске — после правки перезапустите программу.
+An annotated example is `config.toml` in the repository. An unknown key or a
+wrong type rejects the whole file (the reason goes to stderr) and the program
+continues on the remaining layers and defaults. A bad value of a single key
+(`mode = "rainbow"`, `fg = "white"`, `interval_secs = 0`) does not reject the
+file: the key is ignored with a warning.
 
-## Цвет иконки
+The config is read once at start — restart the program after editing it.
 
-Индикатор рисуется
-**цветом шрифта активной темы LXQt** — панель рисует им свои подписи, значит он
-читаем на её фоне. Приоритет источников:
+## Icon colour
 
-1. `color` в правиле `Plugin > QToolButton` (цвет текста кнопок плагинов — трея);
-2. `color` в `LXQtPanel { … }`;
-3. `color` в `LXQtPanel #BackgroundWidget { … }`;
-4. палитра темы, `window_text_color`;
-5. если шрифт не определён — чёрный/белый по яркости фона (порог 0.4);
-6. нет фона — белый.
+The indicator is drawn in the **text colour of the active LXQt theme** — the
+panel draws its own labels with it, so it reads well on the panel background.
+Source priority:
 
-Токены `palette(...)` в qss резолвятся из палитры той же темы. Тема берётся из
-`~/.config/lxqt/lxqt.conf` (`[General] theme=`) или из `[color] theme` конфига,
-палитра — из `<XDG_DATA_DIRS>/lxqt/palettes/<Имя>` (регистронезависимо).
+1. `color` in the `Plugin > QToolButton` rule (text colour of plugin buttons —
+   the tray);
+2. `color` in `LXQtPanel { … }`;
+3. `color` in `LXQtPanel #BackgroundWidget { … }`;
+4. the theme palette, `window_text_color`;
+5. if no text colour is found — black or white by background luminance
+   (threshold 0.4);
+6. no background — white.
 
-`[color] mode` меняет поведение: `theme` — цепочка выше, `auto` — только
-чёрный/белый по фону панели (тема не читается), `fixed` — ровно `color.fg`.
-Последние два режима полностью снимают зависимость от темы панели.
+`palette(...)` tokens in qss are resolved from the palette of the same theme.
+The theme comes from `~/.config/lxqt/lxqt.conf` (`[General] theme=`) or from
+`[color] theme` in the config, the palette — from
+`<XDG_DATA_DIRS>/lxqt/palettes/<Name>` (case-insensitive).
 
-### Тема `system` — почему цвет верный
+`[color] mode` changes the behaviour: `theme` — the chain above, `auto` — only
+black or white by the panel background (the theme is not read), `fixed` —
+exactly `color.fg`. The last two modes remove the dependency on the panel theme
+entirely.
 
-В теме `system` (`/usr/share/lxqt/themes/system/lxqt-panel.qss`) нет правил
-`Plugin > QToolButton`, `LXQtPanel` и `color` у `#BackgroundWidget`, а палитры
-`lxqt/palettes/system` в системе нет вообще. Поэтому цепочка «цвет шрифта темы»
-не находит ничего, и цвет берётся резервным путём: фон `palette(window)` из
-`~/.config/lxqt/lxqt.conf` (`#efefef`) → тёмный индикатор `#181818`,
-контраст 15.4:1. Проверено запуском с подменённым `XDG_CONFIG_HOME`
-(`theme=system`), иконки — `--dump-icons`.
+### Theme `system` — why the colour is right
 
-Отсюда следствие для остальных тем: цвет корректен, пока верно определён либо
-цвет шрифта темы, либо фон панели. Если тема задаёт светлый текст для тёмных
-кнопок (`Plugin > QToolButton { color: … }`), берётся он — контраст к фону
-панели при этом не пересчитывается. Если панель красит свои кнопки через
-qt5ct/KDE-схему мимо `lxqt.conf`, наши источники остаются прежними: это
-известное ограничение, лечится `[color] mode = "fixed"` или `auto`.
+The `system` theme (`/usr/share/lxqt/themes/system/lxqt-panel.qss`) has no
+`Plugin > QToolButton` rule, no `LXQtPanel` rule and no `color` on
+`#BackgroundWidget`, and there is no `lxqt/palettes/system` palette on the
+system at all. So the "theme text colour" chain finds nothing, and the colour
+falls back: the `palette(window)` background from `~/.config/lxqt/lxqt.conf`
+(`#efefef`) → a dark indicator `#181818`, contrast 15.4:1. Verified by running
+with a substituted `XDG_CONFIG_HOME` (`theme=system`), icons — `--dump-icons`.
 
-Фон панели определяется у **реально запущенной** панели (`lxqt-panel` или Waybar;
-`XDG_CURRENT_DESKTOP` может описывать сессию, а не панель):
+A consequence for other themes: the colour is correct as long as either the
+theme text colour or the panel background is determined correctly. If a theme
+sets a light text colour for dark buttons (`Plugin > QToolButton { color: … }`),
+that colour is used — the contrast to the panel background is not recomputed
+then. If the panel paints its buttons through a qt5ct/KDE scheme bypassing
+`lxqt.conf`, our sources stay the same: this is a known limitation, fixed with
+`[color] mode = "fixed"` or `auto`.
 
-* LXQt: qss темы `#BackgroundWidget` → `background-color` из `panel.conf` →
-  палитра `window_color`;
+The panel background is taken from the **actually running** panel (`lxqt-panel`
+or Waybar; `XDG_CURRENT_DESKTOP` may describe the session, not the panel):
+
+* LXQt: theme qss `#BackgroundWidget` → `background-color` from `panel.conf` →
+  `window_color` palette;
 * Waybar: `style.css` (`window#waybar`, `window.background`, `*`);
-* swaybar: `background` из `~/.config/sway/bar`.
+* swaybar: `background` from `~/.config/sway/bar`.
 
-Цвет перечитывается на каждом такте `-i`, поэтому смена темы подхватывается
-без перезапуска.
+The colour is re-read on every `-i` tick, so a theme change is picked up without
+a restart.
 
 ```bash
 ./target/release/tray-idle-inhibitor --dump-icons
-# inhibit.png / sleep.png — цвет #313639 на панели #f0f0f0, контраст 10.7:1
+# inhibit.png / sleep.png — colour #313639 on panel #f0f0f0, contrast 10.7:1
 ```
 
-Проверено на 12 темах LXQt (light, dark, graphite, Clearlooks, system, silver,
-Valendas, Arch-Colors, ambiance, frost, kvantum, Leech) — контраст от 9.8:1
-до 19.0:1.
+Verified on 12 LXQt themes (light, dark, graphite, Clearlooks, system, silver,
+Valendas, Arch-Colors, ambiance, frost, kvantum, Leech) — contrast from 9.8:1
+to 19.0:1.
 
-## Требования
+## Requirements
 
-- Rust 1.87+ (`rust-version` в `Cargo.toml`), для сборки — только toolchain.
-- Wayland-сессия с протоколом `zwp_idle_inhibit_manager_v1` (wlroots: labwc,
-  sway, Hyprland и т.п.).
-- StatusNotifier-хост в панели: `lxqt-panel`, `waybar` или другой трей.
-- logind на системном D-Bus (`org.freedesktop.login1`), чтобы инхибитор был
-  виден `systemctl`/`swayidle` в `BlockInhibited`.
-- `playerctl` — только для `--auto`; без него программа работает, но медиа
-  не учитывает (причина один раз пишется в stderr).
+- Rust 1.87+ (`rust-version` in `Cargo.toml`); for building, only the toolchain
+  is needed.
+- A Wayland session with the `zwp_idle_inhibit_manager_v1` protocol (wlroots:
+  labwc, sway, Hyprland, etc.).
+- A StatusNotifier host in the panel: `lxqt-panel`, `waybar` or another tray.
+- logind on the system D-Bus (`org.freedesktop.login1`) so the inhibitor is
+  visible to `systemctl`/`swayidle` in `BlockInhibited`.
+- `playerctl` — only for `--auto`; without it the program works but ignores
+  media (the reason is printed to stderr once).
 
-Если инхибитор не удаётся поднять хотя бы одним из способов, программа
-пишет причину в stderr и продолжает работу: один доступный путь уже полезен.
+If the inhibitor cannot be raised by at least one of the ways, the program
+prints the reason to stderr and keeps running: one working path is already
+useful.
 
-## Сборка
+## Building
 
 ```bash
 cargo build --release
 ```
 
-## Установка
+## Installing
 
 ```bash
 sudo install -Dm755 target/release/tray-idle-inhibitor /usr/local/bin/tray-idle-inhibitor
@@ -203,32 +217,32 @@ sudo install -Dm644 config.toml /etc/xdg/tray-idle-inhibitor/config.toml
 sudo install -Dm644 tray-idle-inhibitor.desktop /etc/xdg/autostart/
 ```
 
-Без установки можно запускать прямо из `target/release/`.
+Without installing, the program can be run straight from `target/release/`.
 
-## Пакет AUR
+## AUR package
 
 ```bash
 yay -S tray-idle-inhibitor
 ```
 
-Пакет ставит бинарник в `/usr/bin`, автозапуск в
-`/etc/xdg/autostart/tray-idle-inhibitor.desktop` и пример конфига
-`/etc/xdg/tray-idle-inhibitor/config.toml.example`. Сам `config.toml` пакет не
-создаёт: встроенные значения совпадают с примером, а существующий системный
-конфиг не перезаписывается при обновлении. Если файл есть, программа пишет в
-stderr, какие ключи отличаются от значений по умолчанию. При обновлении с 0.1.1
-системный `config.toml` сохраняется: install-скрипт копирует его до обновления
-и возвращает на место после.
+The package installs the binary to `/usr/bin`, autostart to
+`/etc/xdg/autostart/tray-idle-inhibitor.desktop` and the config example to
+`/etc/xdg/tray-idle-inhibitor/config.toml.example`. The package does not create
+`config.toml` itself: the built-in values match the example, and an existing
+system config is not overwritten on upgrade. If the file exists, the program
+prints to stderr which keys differ from the defaults. Upgrading from 0.1.1
+keeps the system `config.toml`: the install script copies it before the upgrade
+and restores it afterwards.
 
-## Запуск
+## Running
 
 ```bash
 tray-idle-inhibitor --auto
 tray-idle-inhibitor --version
 ```
 
-Автозапуск — `~/.config/autostart/tray-idle-inhibitor.desktop`. Скопируйте
-файл из репозитория или создайте свой:
+Autostart — `~/.config/autostart/tray-idle-inhibitor.desktop`. Copy the file
+from the repository or create your own:
 
 ```ini
 [Desktop Entry]
@@ -241,46 +255,48 @@ Terminal=false
 X-LXQt-Need-Tray=true
 ```
 
-## Устройство кода
+## Code layout
 
-* `src/wayland.rs` — поверхность + буфер + `zwp_idle_inhibitor_v1`.
-* `src/logind.rs` — `Inhibit("idle")` на системном D-Bus, удержание fd.
-* `src/main.rs` — трей `ksni`, события (клик/синхронизация/выход), `Hold`.
-* `src/config.rs` — чтение и слияние `config.toml` (XDG), проверка значений.
-* `src/icons.rs` — иконки 22×22 ARGB32 и PNG-кодировщик.
-* `src/theme.rs` — цвет иконки по теме, фону и цвету шрифта панели.
-* `src/media.rs` — проверка MPRIS через `playerctl`.
+* `src/wayland.rs` — surface + buffer + `zwp_idle_inhibitor_v1`.
+* `src/logind.rs` — `Inhibit("idle")` on the system D-Bus, holds the fd.
+* `src/main.rs` — the `ksni` tray, events (click/sync/quit), `Hold`, locales.
+* `src/config.rs` — reading and merging `config.toml` (XDG), value checks.
+* `src/icons.rs` — 22×22 ARGB32 icons and a PNG encoder.
+* `src/theme.rs` — icon colour by theme, background and panel text colour.
+* `src/media.rs` — MPRIS check via `playerctl`.
 
-## Что проверено
+## What has been verified
 
-* `cargo test` — 16 тестов (цвет, контраст, разбор qss/палитры/иконок, слияние конфига, единственный экземпляр и отказ при недоступном lock-файле, правило «ручное сильнее auto»).
-* Создание wayland-инхибитора: по `WAYLAND_DEBUG=1` запросы идут в правильном
-  порядке — `create_surface → create_pool(4) → create_buffer(1×1, Argb8888) →
-  attach → commit → create_inhibitor`.
-* logind-инхибитор: при включённом состоянии `systemd-inhibit --list` показывает
-  строку `tray-idle-inhibitor … idle … block`, после выключения — не показывает.
+* `cargo test` — 21 tests (colour, contrast, qss/palette/icon parsing, config
+  merging, single instance and refusal when the lock file is unavailable, the
+  "manual beats auto" rule, help selection by locale).
+* Creating the wayland inhibitor: under `WAYLAND_DEBUG=1` the requests go in
+  the right order — `create_surface → create_pool(4) → create_buffer(1×1,
+  Argb8888) → attach → commit → create_inhibitor`.
+* The logind inhibitor: while it is on, `systemd-inhibit --list` shows the line
+  `tray-idle-inhibitor … idle … block`, after turning it off — it does not.
 
-## Связанные проекты
+## Related projects
 
-- [Waybar](https://github.com/Alexays/Waybar) — модуль `idle_inhibitor`, идея
-  «инхибитор в трее без отдельного бара».
+- [Waybar](https://github.com/Alexays/Waybar) — the `idle_inhibitor` module and
+  the idea of "an inhibitor in the tray without a separate bar".
 - [GNOME Caffeine](https://github.com/eonpatapon/gnome-shell-extension-caffeine) —
-  поведение «держать инхибитор, пока играет медиа».
+  the behaviour "hold the inhibitor while media plays".
 
-## Разработано с помощью ИИ
+## Built with AI assistance
 
-Код и структура проекта созданы с участием **DeepSeek V4.1 Flash**, документация
-и план подготовки к публикации — с участием **GigaChat 3.5 MoA**. Весь
-сгенерированный код проверен запуском, покрыт тестами (`cargo test`),
-отформатирован (`cargo fmt`) и поддерживается вручную.
+The code and project structure were created with the help of **DeepSeek V4.1
+Flash**, the documentation and the release plan — with the help of **GigaChat
+3.5 MoA**. All generated code was verified by running it, is covered by tests
+(`cargo test`), formatted (`cargo fmt`) and maintained by hand.
 
-## Ограничения, найденные на практике
+## Limitations found in practice
 
-* `swayidle` 1.9.1 на этой машине не может прочитать свойство `BlockInhibited`
-  (в логе `Failed to parse get BlockInhibited property: Invalid argument`),
-  поэтому на logind-инхибитор он не реагирует и не печатает
-  `Not enabling timeouts: idle inhibitor found`. На системах с рабочим
-  `BlockInhibited` этот путь должен срабатывать.
-* Подавление таймаутов `swayidle` через wayland-инхибитор достоверно замерить
-  в интерактивной сессии не удалось: базовый прогон без инхибитора тоже
-  не срабатывал, пока в сессии была активность ввода.
+* `swayidle` 1.9.1 on this machine cannot read the `BlockInhibited` property
+  (`Failed to parse get BlockInhibited property: Invalid argument` in the log),
+  so it does not react to the logind inhibitor and does not print
+  `Not enabling timeouts: idle inhibitor found`. On systems with a working
+  `BlockInhibited` this path should work.
+* Suppressing `swayidle` timeouts through the wayland inhibitor could not be
+  measured reliably in an interactive session: a baseline run without the
+  inhibitor did not fire either while there was input activity in the session.

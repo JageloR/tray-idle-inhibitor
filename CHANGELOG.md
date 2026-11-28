@@ -1,137 +1,155 @@
 # Changelog
 
-Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
-версии — по [Semantic Versioning](https://semver.org/lang/ru/).
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/).
+
+Русская версия: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
 ## [Unreleased]
 
+### Added
+
+- English `README.md` and `CHANGELOG.md` are now the primary documents; the
+  Russian ones are kept as `README.ru.md` and `CHANGELOG.ru.md`.
+- `--help` follows the locale: Russian under `ru_*` locales, English otherwise.
+  The help text moved into `src/locale.rs` and is covered by a test.
+
 ## [0.1.2] - 2026-11-26
 
-Обновление пакета больше не падает из-за уже существующего конфига.
+Package upgrades no longer fail because a config file already exists.
 
-### Добавлено
+### Added
 
-- `docs/DESIGN.md` — устройство программы и причины принятых решений: два
-  инхибитора, поверхность 1×1, цвет из темы панели, слои конфига, правило
-  «ручное сильнее медиа». README ссылается на документ.
-- Применённый системный конфиг, отличающийся от значений по умолчанию, теперь
-  называется в stderr при запуске: раньше такой файл применялся молча, и это
-  было неотличимо от «конфиг не подхватился».
+- `docs/DESIGN.md` — how the program works and why the decisions were made: two
+  inhibitors, the 1×1 surface, colour from the panel theme, config layers, the
+  "manual beats media" rule.
+- A system config that differs from the defaults is now named on stderr at
+  startup: before, such a file was applied silently, which was
+  indistinguishable from "the config was not picked up".
 
-### Изменено
+### Changed
 
-- Пакет не ставит `/etc/xdg/tray-idle-inhibitor/config.toml`, а кладёт тот же
-  файл как `config.toml.example`. Встроенные значения программы совпадают с
-  этим примером, поэтому без файла поведение то же; а конфиг, созданный
-  вручную (или оставшийся от ранней установки), больше не конфликтует с
-  пакетом при обновлении. Если файл уже есть, программа читает его и пишет в
-  stderr, какие ключи отличаются от значений по умолчанию.
-- `tray-idle-inhibitor.desktop`: `Exec=tray-idle-inhibitor --auto` без
-  абсолютного пути. README: `.desktop` ставится в `/etc/xdg/autostart/`.
+- The package no longer installs `/etc/xdg/tray-idle-inhibitor/config.toml` but
+  ships the same file as `config.toml.example`. Built-in values match the
+  example, so behaviour is identical without the file, and a config created by
+  hand (or left over from an earlier install) no longer conflicts with the
+  package on upgrade. If the file exists, the program reads it and prints to
+  stderr which keys differ from the defaults.
+- `packaging/arch` (`pkgrel=2`): the install script preserves an existing system
+  `config.toml` when upgrading from 0.1.1, since pacman removes files that were
+  dropped from the package.
+- `tray-idle-inhibitor.desktop`: `Exec=tray-idle-inhibitor --auto` without an
+  absolute path.
 
 ## [0.1.1] - 2026-11-26
 
-Сборка пакета: уточнён путь запуска в `.desktop`, место установки файла
-автозапуска, добавлен PKGBUILD для AUR.
+Package build: the launch path in `.desktop` and the autostart location were
+fixed, and a PKGBUILD for AUR was added.
 
-### Добавлено
+### Added
 
 - `packaging/arch/`: `PKGBUILD`, `.SRCINFO`, `tray-idle-inhibitor.install`
-  (источник — тег 0.1.1). Установка: `/usr/bin/tray-idle-inhibitor`,
+  (source — tag 0.1.1). Installs `/usr/bin/tray-idle-inhibitor`,
   `/etc/xdg/tray-idle-inhibitor/config.toml`,
-  `/etc/xdg/autostart/tray-idle-inhibitor.desktop`, лицензия и документация
-  в `/usr/share`. `playerctl` — optdepends.
+  `/etc/xdg/autostart/tray-idle-inhibitor.desktop`, plus licence and docs under
+  `/usr/share`. `playerctl` is an optdepends entry.
 
-### Изменено
+### Changed
 
 - `tray-idle-inhibitor.desktop`: `Exec=tray-idle-inhibitor --auto`.
-- README: `.desktop` ставится в `/etc/xdg/autostart/`; раздел «Связанные
-  проекты» со ссылками на Waybar и GNOME Caffeine.
-- CI не запускается на тегах: сборка идёт только на push в `main` и на
-  pull request, чтобы тег не дублировал прогон.
+- README: `.desktop` is installed into `/etc/xdg/autostart/`; new "Related
+  projects" section linking Waybar and GNOME Caffeine.
+- CI does not run on tags: building happens only on push to `main` and on pull
+  requests, so a tag does not duplicate the run.
 
-## [0.1.0]
+## [0.1.0] - 2026-11-26
 
-### Добавлено
+### Added
 
-- Апплет системного трея (StatusNotifierItem, `ksni`) для labwc / LXQt на
-  Wayland: инхибитор idle включён (чашка) или сон разрешён (луна).
-- Инхибитор держится одновременно в wayland (`zwp_idle_inhibitor_v1` на
-  собственной поверхности с прозрачным буфером 1×1 — так его видят wlroots) и
-  в logind (`Inhibit("idle", …, "block")`, виден в `systemd-inhibit --list`).
-- Автовключение по медиа (MPRIS через `playerctl`) — `--auto`.
-- Ручное выключение в режиме `--auto` приостанавливает авто-включение, пока
-  медиа не остановится; после паузы или конца воспроизведения подавление
-  снимается, и при следующем запуске медиа инхибитор поднимается сам.
-- Цвет иконки по активной теме LXQt (qss `Plugin > QToolButton` →
-  `LXQtPanel` → `#BackgroundWidget` → палитра `window_text_color`), иначе по
-  контрасту к фону панели (LXQt, Waybar, swaybar).
-- Меню трея: статус, переключение, выход. `--dump-icons` для проверки цвета.
-- Конфигурационный файл `config.toml`: системный
-  `/etc/xdg/tray-idle-inhibitor/config.toml` (первый существующий из
-  `XDG_CONFIG_DIRS`) и пользовательский `~/.config/tray-idle-inhibitor/config.toml`
-  (`XDG_CONFIG_HOME`). Пользовательский файл переопределяет только указанные в
-  нём ключи; секция `[color]` сливается по ключам. Неизвестный ключ или неверный
-  тип отбрасывает файл целиком с сообщением в stderr.
-- Ключи `auto` (эквивалент `--auto`), `start_on` (эквивалент `--start-on`),
-  `interval_secs` (эквивалент `-i`). Флаги командной строки сильнее конфига.
-- Секция `[color]`: `mode = "theme" | "auto" | "fixed"`, `theme` — имя темы LXQt
-  для цвета вместо активной из `lxqt.conf`, `fg` — цвет для `fixed`.
-- Пример конфигурации `config.toml` в репозитории.
-- Запрет второго экземпляра: `flock` на
-  `$XDG_RUNTIME_DIR/tray-idle-inhibitor.lock` (резерв —
-  `/tmp/tray-idle-inhibitor-<uid>.lock`). При занятости в stderr пишется
-  `уже запущен (pid N)`, выход с кодом 0. Блокировка снимается ядром при
-  завершении процесса, файл не мешает следующему запуску.
-- Флаг `--version` / `-V`: печатает имя и версию из `Cargo.toml`.
-- Однократное предупреждение в stderr, если `playerctl` не установлен или не
-  запускается: раньше `--auto` молча не срабатывал.
-- `tray-idle-inhibitor.desktop` для меню приложений и автозапуска.
+- A system tray applet (StatusNotifierItem, `ksni`) for labwc / LXQt on Wayland:
+  the idle inhibitor is on (cup) or sleep is allowed (moon).
+- The inhibitor is held in wayland (`zwp_idle_inhibitor_v1` on an own surface
+  with a transparent 1×1 buffer — the only form wlroots accepts) and in logind
+  (`Inhibit("idle", …, "block")`, visible in `systemd-inhibit --list`).
+- Automatic switching on media (MPRIS via `playerctl`) — `--auto`.
+- A manual "off" in `--auto` mode holds the auto-switching back until media
+  stops; after a pause or the end of playback the suppression is cleared, and
+  the next time media starts the inhibitor rises by itself.
+- Icon colour from the active LXQt theme (qss `Plugin > QToolButton` →
+  `LXQtPanel` → `#BackgroundWidget` → `window_text_color` palette), otherwise
+  by contrast to the panel background (LXQt, Waybar, swaybar).
+- Tray menu: status, toggle, quit. `--dump-icons` to check the colour.
+- Configuration file `config.toml`: system
+  `/etc/xdg/tray-idle-inhibitor/config.toml` (first existing from
+  `XDG_CONFIG_DIRS`) and user `~/.config/tray-idle-inhibitor/config.toml`
+  (`XDG_CONFIG_HOME`). The user file overrides only the keys it contains; the
+  `[color]` section is merged key by key. An unknown key or a wrong type
+  rejects the whole file with a message on stderr.
+- Keys `auto` (same as `--auto`), `start_on` (same as `--start-on`),
+  `interval_secs` (same as `-i`). Command-line flags override the config.
+- `[color]` section: `mode = "theme" | "auto" | "fixed"`, `theme` — LXQt theme
+  name to take the colour from instead of the active one from `lxqt.conf`,
+  `fg` — colour for `fixed`.
+- An example configuration `config.toml` in the repository.
+- No second instance: `flock` on `$XDG_RUNTIME_DIR/tray-idle-inhibitor.lock`
+  (fallback — `/tmp/tray-idle-inhibitor-<uid>.lock`). When taken, stderr gets
+  `already running (pid N)` and the process exits with status 0. The kernel
+  releases the lock when the process ends.
+- `--version` / `-V` prints the name and version from `Cargo.toml`.
+- A one-time stderr warning when `playerctl` is missing or fails to start:
+  before, `--auto` silently did nothing.
+- `tray-idle-inhibitor.desktop` for the application menu and autostart.
 - CI (GitHub Actions): `cargo fmt --check`, `cargo clippy -D warnings`,
   `cargo test`, `cargo build --release`.
-- README: разделы «Скриншот», «Требования», «Сборка», «Установка», «Запуск»
-  и «Разработано с помощью ИИ»; иконки перенесены в `docs/`.
+- README: "Screenshot", "Requirements", "Building", "Installing", "Running"
+  and "Built with AI assistance" sections; icons moved to `docs/`.
 
-### Исправлено
+### Fixed
 
-- `start_on` больше не игнорируется вместе с `auto`: раньше при
-  `--start-on --auto` инхибитор при старте не поднимался (`manual_start =
-  opts.start_on && !opts.auto`). Теперь оба флага совместимы.
-- Защита от дублей не путает «занято» и «файл недоступен»: ошибка открытия
-  lock-файла (`XDG_RUNTIME_DIR` не существует, каталог не пишется) больше не
-  выглядит как работающий экземпляр — печатается причина, запуск продолжается.
-- Резервный путь блокировки в `/tmp` использует один и тот же файл с uid и для
-  `flock`, и для чтения pid (раньше имя с uid строилось только для чтения).
-- Поиск системного конфига ограничен `XDG_CONFIG_DIRS` (`/etc/xdg`), без
-  нестандартного `/usr/local/etc/xdg`; пользовательский путь собирается через
-  `Path::join`, а не строкой.
+- `start_on` is no longer ignored together with `auto`: before, with
+  `--start-on --auto` the inhibitor was not raised at start
+  (`manual_start = opts.start_on && !opts.auto`). Both flags are compatible now.
+- Duplicate protection no longer confuses "taken" with "file unavailable": an
+  error opening the lock file (`XDG_RUNTIME_DIR` missing, directory not
+  writable) no longer looks like a running instance — the reason is printed and
+  startup continues.
+- The fallback lock path in `/tmp` uses the same uid-based file for `flock` and
+  for reading the pid (before, the uid name was built only for reading).
+- The system config lookup is limited to `XDG_CONFIG_DIRS` (`/etc/xdg`) without
+  the non-standard `/usr/local/etc/xdg`; the user path is built with
+  `Path::join`, not by string concatenation.
+- A manual "off" while `auto` held the inhibitor did nothing: the click was
+  computed from the `manual` flag instead of the actual state. Fixed via
+  `toggle_state`, covered by tests.
 
-### Изменено
+### Changed
 
-- `theme::icon_color` принимает режим цвета и цвет `fixed`; тема для расчёта
-  цвета может быть задана конфигом (`theme::set_theme`) вместо активной темы
-  панели.
-- `--help` показывает пути конфига и перечень ключей.
-- Зависимости: `serde` (derive) и `toml` (фичи `parse`, `serde`).
-- `cargo test` — 16 тестов (добавлены проверки слияния конфига и значений,
-  блокировки единственного экземпляра, правила «ручное сильнее auto»).
+- `theme::icon_color` takes the colour mode and the `fixed` colour; the theme
+  for colour computation can be set by the config (`theme::set_theme`) instead
+  of the active panel theme.
+- `--help` shows the config paths and the key list.
+- Dependencies: `serde` (derive) and `toml` (`parse`, `serde` features).
+- `cargo test` — 16 tests (config merging and value checks, single-instance
+  lock, the "manual beats auto" rule).
 
-### Проверено
+### Verified
 
-- Тема `system`: `--dump-icons` даёт `#181818` на фоне `#efefef`, контраст
-  15.4:1. В qss темы нет правил цвета для плагинов, палитры
-  `lxqt/palettes/system` в системе нет, поэтому работает резервный путь
-  «фон панели → чёрный/белый».
-- Приоритет файлов: системный `theme = "system"` + пользовательский
-  `mode = "fixed", fg = "#ff0000"` дают `#ff0000`; пользовательский файл
-  перекрывает только свои ключи.
-- Без `XDG_RUNTIME_DIR` блокировка ложится на `/tmp/tray-idle-inhibitor-<uid>.lock`,
-  дубль отклоняется; при `XDG_RUNTIME_DIR=/nonexistent` печатается причина и
-  программа работает без защиты.
-- Дубликат: второй запуск при работающем первом печатает
-  `уже запущен (pid 143328)` и выходит с кодом 0; после остановки первого
-  программа снова стартует.
-- Битый TOML не мешает запуску: в stderr причина, работа продолжается на
-  системном файле и значениях по умолчанию.
-- `--version` печатает `tray-idle-inhibitor 0.1.0` и выходит с кодом 0.
-- `cargo fmt --check` и `cargo clippy --all-targets -- -D warnings` — чисто.
+- Theme `system`: `--dump-icons` gives `#181818` on a `#efefef` background,
+  contrast 15.4:1. The theme qss has no colour rules for plugins and there is no
+  `lxqt/palettes/system` palette, so the fallback "panel background → black or
+  white" is used.
+- File priority: system `theme = "system"` plus user `mode = "fixed",
+  fg = "#ff0000"` gives `#ff0000`; the user file overrides only its own keys.
+- Without `XDG_RUNTIME_DIR` the lock goes to
+  `/tmp/tray-idle-inhibitor-<uid>.lock` and a duplicate is rejected; with
+  `XDG_RUNTIME_DIR=/nonexistent` the reason is printed and the program runs
+  without protection.
+- Duplicate: a second start while the first runs prints
+  `already running (pid 143328)` and exits with status 0; after the first stops
+  the program starts again.
+- Broken TOML does not prevent startup: the reason goes to stderr and the
+  program continues on the system file and defaults.
+- `--version` prints `tray-idle-inhibitor 0.1.0` and exits with status 0.
+- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` — clean.

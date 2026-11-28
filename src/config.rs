@@ -86,7 +86,8 @@ impl Config {
         if let Some(v) = patch.interval_secs {
             if v == 0 {
                 eprintln!(
-                    "tray-idle-inhibitor: config: interval_secs = 0, беру {DEFAULT_INTERVAL_SECS}"
+                    "tray-idle-inhibitor: config: interval_secs = 0, {} {DEFAULT_INTERVAL_SECS}",
+                    crate::locale::tr("беру", "using")
                 );
             } else {
                 self.interval_secs = v;
@@ -99,7 +100,9 @@ impl Config {
                 "auto" => self.color.mode = ColorMode::Auto,
                 "fixed" => self.color.mode = ColorMode::Fixed,
                 other => eprintln!(
-                    "tray-idle-inhibitor: config: неизвестный color.mode «{other}» (theme|auto|fixed), оставляю {:?}",
+                    "tray-idle-inhibitor: config: {} «{other}» (theme|auto|fixed), {} {:?}",
+                    crate::locale::tr("неизвестный color.mode", "unknown color.mode"),
+                    crate::locale::tr("оставляю", "keeping"),
                     self.color.mode
                 ),
             }
@@ -112,7 +115,9 @@ impl Config {
             match crate::theme::hex_color(&fg) {
                 Some(rgb) => self.color.fg = rgb,
                 None => eprintln!(
-                    "tray-idle-inhibitor: config: color.fg «{fg}» не #rrggbb, оставляю прежний"
+                    "tray-idle-inhibitor: config: color.fg «{fg}» {} #rrggbb, {}",
+                    crate::locale::tr("не", "is not"),
+                    crate::locale::tr("оставляю прежний", "keeping the previous one")
                 ),
             }
         }
@@ -144,8 +149,13 @@ fn warn_if_differs_from_defaults(cfg: &Config, path: &Path) {
     }
     if !diff.is_empty() {
         eprintln!(
-            "tray-idle-inhibitor: {}: применяю, отличается от значений по умолчанию: {}",
+            "tray-idle-inhibitor: {}: {}, {}: {}",
             path.display(),
+            crate::locale::tr("применяю", "applied"),
+            crate::locale::tr(
+                "отличается от значений по умолчанию",
+                "differs from the defaults"
+            ),
             diff.join(", ")
         );
     }
@@ -207,8 +217,9 @@ fn merge_file(cfg: &mut Config, path: &Path) {
     match toml::from_str::<Patch>(&text) {
         Ok(patch) => cfg.apply(patch),
         Err(e) => eprintln!(
-            "tray-idle-inhibitor: {}: {e}; файл пропущен целиком",
-            path.display()
+            "tray-idle-inhibitor: {}: {e}; {}",
+            path.display(),
+            crate::locale::tr("файл пропущен целиком", "file skipped entirely")
         ),
     }
 }

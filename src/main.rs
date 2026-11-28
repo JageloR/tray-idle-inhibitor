@@ -1,5 +1,6 @@
 mod config;
 mod icons;
+mod locale;
 mod logind;
 mod media;
 mod theme;
@@ -11,37 +12,6 @@ use ksni::{Icon, MenuItem, ToolTip, Tray, TrayMethods};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
-
-const USAGE: &str = "\
-tray-idle-inhibitor — инхибитор idle (swayidle) в системном трее
-
-Использование:
-  tray-idle-inhibitor [ОПЦИИ]
-
-Опции (сильнее значений из конфига):
-      --auto             включать инхибитор при воспроизведении медиа (MPRIS)
-      --start-on         классическая чашка включённого инхибитора при старте
-  -i, --interval <СЕК>   как часто проверять медиа и цвет панели (по умолчанию 5)
-      --dump-icons       сохранить иконки в текущий каталог и выйти
-  -h, --help             показать эту справку
-  -V, --version          показать версию программы
-
-Конфиг (необязательный, читается при запуске):
-  /etc/xdg/tray-idle-inhibitor/config.toml     — системный (или первый из XDG_CONFIG_DIRS)
-  ~/.config/tray-idle-inhibitor/config.toml    — пользовательский, перекрывает системный
-  Ключи: auto, start_on, interval_secs, [color] mode = theme|auto|fixed, theme, fg.
-
-Второй экземпляр не запускается: программа держит блокировку
-  $XDG_RUNTIME_DIR/tray-idle-inhibitor.lock и при занятости сразу выходит.
-
-Управление:
-  ЛКМ по иконке — включить/выключить инхибитор
-  ПКМ — меню (статус, переключить, выход)
-
-Инхибитор держится сразу в двух местах:
-  * wayland — своя поверхность с прозрачным буфером (wlroots учитывает только такие);
-  * logind  — Inhibit idle, виден в systemd-inhibit --list.
-";
 
 /// Итоговые настройки запуска: конфиг, поверх него флаги командной строки.
 struct Options {
@@ -72,6 +42,16 @@ fn base_options() -> Options {
 
 fn parse_args() -> Result<Option<Options>, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Справка и версия не должны зависеть от конфига: иначе над `--help`
+    // появляется предупреждение о применённом системном файле.
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        print!("{}", locale::usage());
+        return Ok(None);
+    }
+    if args.iter().any(|a| a == "-V" || a == "--version") {
+        println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+        return Ok(None);
+    }
     let mut opts = base_options();
     let mut interval = None;
     let mut i = 0;
@@ -87,7 +67,7 @@ fn parse_args() -> Result<Option<Options>, String> {
                     i += 1;
                     args.get(i)
                         .cloned()
-                        .ok_or_else(|| format!("{name}: нет значения"))
+                        .ok_or_else(|| locale::missing_value(name))
                 }
             }
         };
@@ -96,11 +76,9 @@ fn parse_args() -> Result<Option<Options>, String> {
             "--start-on" => opts.start_on = true,
             "-i" | "--interval" => {
                 let v = value(flag)?;
-                let s: u64 = v
-                    .parse()
-                    .map_err(|_| format!("{flag}: нужно число секунд"))?;
+                let s: u64 = v.parse().map_err(|_| locale::seconds_expected(flag))?;
                 if s < 1 {
-                    return Err(format!("{flag}: минимум 1"));
+                    return Err(locale::minimum_one(flag));
                 }
                 interval = Some(Duration::from_secs(s));
             }
@@ -111,22 +89,29 @@ fn parse_args() -> Result<Option<Options>, String> {
                 std::fs::write("sleep.png", icons::png(&icons::moon(color)))
                     .map_err(|e| e.to_string())?;
                 println!(
-                    "inhibit.png / sleep.png — цвет #{:02x}{:02x}{:02x} на панели #{:02x}{:02x}{:02x}, контраст {:.1}:1",
-                    color.r, color.g, color.b,
-                    theme::panel_bg().r, theme::panel_bg().g, theme::panel_bg().b,
+                    "inhibit.png / sleep.png — {} #{:02x}{:02x}{:02x} {} #{:02x}{:02x}{:02x}, {} {:.1}:1",
+                    locale::tr("цвет", "colour"),
+                    color.r,
+                    color.g,
+                    color.b,
+                    locale::tr("на панели", "on panel"),
+                    theme::panel_bg().r,
+                    theme::panel_bg().g,
+                    theme::panel_bg().b,
+                    locale::tr("контраст", "contrast"),
                     theme::panel_bg().contrast(color)
                 );
                 return Ok(None);
             }
             "-h" | "--help" => {
-                print!("{USAGE}");
+                print!("{}", locale::usage());
                 return Ok(None);
             }
             "-V" | "--version" => {
                 println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
                 return Ok(None);
             }
-            other => return Err(format!("неизвестная опция «{other}»\n\n{USAGE}")),
+            other => return Err(locale::unknown_option(other)),
         }
         i += 1;
     }
@@ -163,9 +148,9 @@ impl TrayApp {
 
     fn label(&self) -> &'static str {
         if self.active {
-            "Инхибитор включён"
+            locale::tr("Инхибитор включён", "Inhibitor on")
         } else {
-            "Сон разрешён"
+            locale::tr("Сон разрешён", "Sleep allowed")
         }
     }
 }
@@ -188,7 +173,11 @@ impl Tray for TrayApp {
             icon_name: String::new(),
             icon_pixmap: vec![self.icon()],
             title: "Idle Inhibitor".into(),
-            description: format!("{}\nЛКМ — переключить", self.label()),
+            description: format!(
+                "{}\n{}",
+                self.label(),
+                locale::tr("ЛКМ — переключить", "Left click to toggle")
+            ),
         }
     }
 
@@ -199,16 +188,16 @@ impl Tray for TrayApp {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
             MenuItem::Standard(StandardItem {
-                label: format!("Статус: {}", self.label()),
+                label: format!("{}: {}", locale::tr("Статус", "Status"), self.label()),
                 enabled: false,
                 ..Default::default()
             }),
             MenuItem::Separator,
             MenuItem::Standard(StandardItem {
                 label: if self.active {
-                    "Разрешить сон".into()
+                    locale::tr("Разрешить сон", "Allow sleep").into()
                 } else {
-                    "Не давать уснуть".into()
+                    locale::tr("Не давать уснуть", "Keep awake").into()
                 },
                 activate: Box::new(|t: &mut Self| {
                     let _ = t.tx.send(Event::Toggle);
@@ -217,7 +206,7 @@ impl Tray for TrayApp {
             }),
             MenuItem::Separator,
             MenuItem::Standard(StandardItem {
-                label: "Выход".into(),
+                label: locale::tr("Выход", "Quit").into(),
                 activate: Box::new(|t: &mut Self| {
                     let _ = t.tx.send(Event::Quit);
                 }),
