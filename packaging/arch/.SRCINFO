@@ -11,6 +11,6 @@ pkgbase = tray-idle-inhibitor
 	depends = gcc-libs
 	optdepends = playerctl: автовключение инхибитора при воспроизведении медиа (--auto)
 	source = tray-idle-inhibitor-0.1.3.tar.gz::https://github.com/JageloR/tray-idle-inhibitor/archive/refs/tags/0.1.3.tar.gz
-	sha256sums = 7d586e2321ff2bec6f2a969d2054d708f7e160d95e240c89cb4390d2fb82a392
+	sha256sums = e8753399dd63f45bf2c3eea909623ec5ad1550dbcf02a0de6c82357525e96be3
 
 pkgname = tray-idle-inhibitor
