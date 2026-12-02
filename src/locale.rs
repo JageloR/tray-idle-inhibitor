@@ -12,9 +12,11 @@ Usage:
   tray-idle-inhibitor [OPTIONS]
 
 Options (override config values):
-      --auto             keep the inhibitor on while media is playing (MPRIS)
+      --auto             keep the inhibitor on while media is playing (default)
+      --no-auto          disable the automatic media mode (noauto = true)
       --start-on         start with the inhibitor already on
-  -i, --interval <SEC>   how often to poll media and panel colour (default 5)
+      --theme-recheck    re-read the panel theme before every announcement
+      --no-theme-recheck do not re-read it (default: the theme hook updates it)
       --dump-icons       save the icons into the current directory and exit
   -h, --help             show this help
   -V, --version          show the program version
@@ -22,7 +24,7 @@ Options (override config values):
 Config (optional, read at startup):
   /etc/xdg/tray-idle-inhibitor/config.toml     — system (or the first from XDG_CONFIG_DIRS)
   ~/.config/tray-idle-inhibitor/config.toml    — user, overrides the system file
-  Keys: auto, start_on, interval_secs, [color] mode = theme|auto|fixed, theme, fg.
+  Keys: auto, noauto, start_on, theme_recheck, [color] mode = theme|auto|fixed, theme, fg.
 
 A second instance does not start: the program holds a lock on
   $XDG_RUNTIME_DIR/tray-idle-inhibitor.lock and exits at once if it is taken.
@@ -30,6 +32,12 @@ A second instance does not start: the program holds a lock on
 Controls:
   Left click on the icon — toggle the inhibitor
   Right click — menu (status, toggle, quit)
+
+The icon follows the inhibitor: it is updated only when the state really
+changed. Nothing is polled — media comes from MPRIS signals, and the panel
+colour is updated by the theme hook (inotify). With `theme_recheck` it is also
+re-read before each announcement. SIGHUP re-reads the theme (and media when
+the automatic mode is on).
 
 The inhibitor is held in two places at once:
   * wayland — an own surface with a transparent buffer (wlroots only counts those);
@@ -43,9 +51,11 @@ tray-idle-inhibitor — инхибитор idle (swayidle) в системном
   tray-idle-inhibitor [ОПЦИИ]
 
 Опции (сильнее значений из конфига):
-      --auto             включать инхибитор при воспроизведении медиа (MPRIS)
+      --auto             включать инхибитор при воспроизведении медиа (по умолчанию)
+      --no-auto          отключить авторежим медиа (то же, что noauto = true)
       --start-on         классическая чашка включённого инхибитора при старте
-  -i, --interval <СЕК>   как часто проверять медиа и цвет панели (по умолчанию 5)
+      --theme-recheck    перечитывать тему перед каждым объявлением
+      --no-theme-recheck не перечитывать (по умолчанию тему обновляет хук)
       --dump-icons       сохранить иконки в текущий каталог и выйти
   -h, --help             показать эту справку
   -V, --version          показать версию программы
@@ -53,7 +63,7 @@ tray-idle-inhibitor — инхибитор idle (swayidle) в системном
 Конфиг (необязательный, читается при запуске):
   /etc/xdg/tray-idle-inhibitor/config.toml     — системный (или первый из XDG_CONFIG_DIRS)
   ~/.config/tray-idle-inhibitor/config.toml    — пользовательский, перекрывает системный
-  Ключи: auto, start_on, interval_secs, [color] mode = theme|auto|fixed, theme, fg.
+  Ключи: auto, noauto, start_on, theme_recheck, [color] mode = theme|auto|fixed, theme, fg.
 
 Второй экземпляр не запускается: программа держит блокировку
   $XDG_RUNTIME_DIR/tray-idle-inhibitor.lock и при занятости сразу выходит.
@@ -61,6 +71,12 @@ tray-idle-inhibitor — инхибитор idle (swayidle) в системном
 Управление:
   ЛКМ по иконке — включить/выключить инхибитор
   ПКМ — меню (статус, переключить, выход)
+
+Иконка следует за инхибитором: она обновляется только при фактической смене
+состояния. Опроса нет — медиа приходит сигналами MPRIS, цвет панели
+обновляется хуком темы (inotify). С `theme_recheck` он дополнительно
+перечитывается перед каждым объявлением. SIGHUP перечитывает тему
+(и медиа, если авторежим включён).
 
 Инхибитор держится сразу в двух местах:
   * wayland — своя поверхность с прозрачным буфером (wlroots учитывает только такие);
@@ -108,30 +124,6 @@ fn unknown_for(ru: bool, flag: &str) -> String {
 
 pub fn unknown_option(flag: &str) -> String {
     unknown_for(russian(), flag)
-}
-
-pub fn missing_value(name: &str) -> String {
-    if russian() {
-        format!("{name}: нет значения")
-    } else {
-        format!("{name}: missing value")
-    }
-}
-
-pub fn seconds_expected(flag: &str) -> String {
-    if russian() {
-        format!("{flag}: нужно число секунд")
-    } else {
-        format!("{flag}: expected a number of seconds")
-    }
-}
-
-pub fn minimum_one(flag: &str) -> String {
-    if russian() {
-        format!("{flag}: минимум 1")
-    } else {
-        format!("{flag}: minimum is 1")
-    }
 }
 
 fn tr_for(ru: bool, ru_text: &'static str, en_text: &'static str) -> &'static str {

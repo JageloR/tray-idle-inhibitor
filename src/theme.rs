@@ -477,6 +477,29 @@ pub fn hex_color(raw: &str) -> Option<(u8, u8, u8)> {
     Some((c(0)?, c(2)?, c(4)?))
 }
 
+/// Каталоги, изменение файлов в которых может сменить цвет иконки.
+/// Список нужен хуку: inotify сообщает о правке темы, и программа
+/// перечитывает цвет без периодического опроса. Для `Fixed` файлы ни при чём.
+pub fn watch_dirs(mode: ColorMode) -> Vec<PathBuf> {
+    if mode == ColorMode::Fixed {
+        return Vec::new();
+    }
+    let mut dirs: Vec<PathBuf> = ["lxqt", "waybar", "sway"]
+        .iter()
+        .map(|rel| config_path(rel))
+        .collect();
+    if let Some(dir) = lxqt_theme_panel_qss().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        dirs.push(dir);
+    }
+    if let Some(dir) = lxqt_theme_palette_file().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        dirs.push(dir);
+    }
+    dirs.retain(|p| p.is_dir());
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
 /// Цвет иконки: `Fixed` — из конфига, `Auto` — по фону панели,
 /// `Theme` — цвет шрифта темы, иначе по фону панели.
 pub fn icon_color(mode: ColorMode, fixed: (u8, u8, u8)) -> Rgb {

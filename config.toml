@@ -8,18 +8,25 @@
 # you change — the rest is inherited from the system file or the defaults.
 #
 # The config is read once at start: restart the program after editing.
-# Command-line flags (--auto, --start-on, -i) override the config.
+# Command-line flags (--auto, --start-on) override the config.
 
-# Keep the inhibitor on while media is playing (MPRIS via playerctl).
-# Same as --auto.
-auto = false
+# Keep the inhibitor on while media is playing (MPRIS signals).
+# Same as --auto; this is the default behaviour.
+auto = true
+
+# To opt out of the automatic media mode, set `noauto = true` here
+# (or run with --no-auto); `auto = false` does the same.
 
 # Start with the inhibitor already on (cup instead of moon).
 # Same as --start-on.
 start_on = false
 
-# Poll period for media and panel colour, seconds (>= 1).
-interval_secs = 5
+# Re-read the panel theme before every state announcement. Off by default:
+# the theme is updated by the hook (inotify on theme files and SIGHUP).
+theme_recheck = false
+
+# There is no polling: the state changes on MPRIS signals, the panel colour is
+# re-read when the theme files change. Send SIGHUP to re-read both on demand.
 
 [color]
 # theme — text colour of the active panel theme (default), otherwise

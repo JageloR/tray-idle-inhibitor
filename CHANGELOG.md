@@ -9,6 +9,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-02
+
+Event-driven state announcements, media auto mode on by default, `theme_recheck`.
+
+### Changed
+
+- The inhibitor state is announced in the tray on events, not on a timer: a
+  decision (media, click, `--start-on`) is applied at once, and the icon and
+  label change in the same action. There is no periodic self-polling any more,
+  so the icon and the real state cannot diverge.
+- `--auto` listens to MPRIS signals (`PropertiesChanged`, `NameOwnerChanged`)
+  on the session bus instead of polling `playerctl`; `playerctl` is no longer
+  required.
+- The automatic media mode is on by default. Opt out with `noauto = true` in
+  the config or `--no-auto` on the command line.
+- The theme is no longer re-read before every state announcement: the colour
+  is read at startup and updated by the hook (inotify and `SIGHUP`). Enable
+  `theme_recheck = true` or `--theme-recheck` to check it before announcing.
+
+### Added
+
+- A theme-change hook: inotify on theme files (LXQt, Waybar, swaybar) and
+  `SIGHUP` for a manual re-read.
+- `theme_recheck` (off by default) — re-read the theme before every state
+  announcement.
+- The MPRIS watcher reconnects after a bus failure (pause 1→60 s); unreadable
+  player status and inotify setup failures are reported on stderr.
+
+### Fixed
+
+- `PropertiesChanged` with `PlaybackStatus` invalidation now re-reads the
+  status; the new name owner is taken from the signal without an extra
+  `GetNameOwner`.
+
+### Removed
+
+- The `-i, --interval` option and the `interval_secs` key: there is no polling.
+  An old config containing `interval_secs` is not rejected — the key is silently
+  ignored.
+
 ## [0.1.4] - 2026-11-28
 
 The example config speaks English; its comments were trimmed to the essentials.

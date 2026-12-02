@@ -48,22 +48,47 @@ icon and the real state never disagree.
 
 ## Media (like GNOME Caffeine)
 
-`--auto` polls MPRIS via `playerctl --all-players status` every `-i` seconds and
-keeps the inhibitor on while something is playing:
+`--auto` (on by default) listens to MPRIS on the session bus and keeps the
+inhibitor on while something is playing:
 `want = manual || (auto && playing && !suppressed)`.
+Turn the automatic mode off with `noauto = true` in the config or `--no-auto`
+on the command line. `noauto` wins over `auto` in the same layer; `noauto = false`
+does not turn the mode on — use `auto = true` or `--auto` for that. Nothing is polled: `PropertiesChanged` reports a `PlaybackStatus` change and
+`NameOwnerChanged` reports a player appearing or leaving. If the bus is
+unavailable, the reason is printed to stderr. When the bus drops, the watcher
+reconnects with a growing pause; `SIGHUP` makes a one-off snapshot.
 
 Manual switching works independently of media. A manual "off" holds `auto` back
 until playback stops: on pause or at the end of playback the suppression is
-cleared, and when media starts again the inhibitor rises by itself. If
-`playerctl` is missing or fails to start, the reason is printed to stderr once
-and `--auto` keeps working without media.
+cleared, and when media starts again the inhibitor rises by itself.
+
+## Updates without polling
+
+The inhibitor state is announced in the tray only when it really changes: a
+decision was made (media, click, `--start-on`), the inhibitor was raised or
+released, and the icon and label change in the same action. There is no
+periodic self-polling, so "what is on the icon" and "what is in reality"
+cannot diverge.
+
+Event sources:
+
+* MPRIS — `PropertiesChanged` and `NameOwnerChanged` on the session bus;
+* theme files — inotify on `~/.config/lxqt`, `~/.config/waybar`,
+  `~/.config/sway` and the active LXQt theme directory; the colour is re-read
+  on that event;
+* `theme_recheck = true` (or `--theme-recheck`) — additionally re-read the
+  theme before every state announcement; off by default;
+* `SIGHUP` — a manual hook: re-read the theme (and media when the automatic
+  mode is on), then announce again (`pkill -HUP tray-idle-inhibitor`).
 
 ## Options
 
 ```
-    --auto             keep the inhibitor on while media is playing (MPRIS)
+    --auto             keep the inhibitor on while media is playing (default)
+    --no-auto          disable the automatic media mode (noauto = true)
     --start-on         start with the inhibitor already on
--i, --interval <SEC>   how often to poll media and panel colour (default 5)
+    --theme-recheck    re-read the panel theme before every announcement
+    --no-theme-recheck do not re-read it (default: the theme hook updates it)
     --dump-icons       save the icons into the current directory and exit
 -h, --help             show help (Russian only under a Russian locale)
 -V, --version          show the program version
@@ -81,8 +106,8 @@ check does not depend on where the binary was launched from. If the lock file is
 unavailable (directory missing or not writable), the program warns on stderr and
 runs without duplicate protection — silently refusing to start would be worse.
 
-Command-line flags override the config: `--auto` and `--start-on` switch the
-corresponding setting on, `-i` overrides `interval_secs`. `start_on` and `auto`
+Command-line flags override the config: `--auto`/`--no-auto` and `--start-on`
+switch the corresponding setting. `start_on` and `auto`
 are compatible: with both, the inhibitor is held from start and media only keeps
 it from being released while something plays.
 
@@ -109,9 +134,10 @@ Keys:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `auto` | `false` | Same as `--auto`: keep the inhibitor on while media plays. |
+| `auto` | `true` | Same as `--auto`: keep the inhibitor on while media plays. |
+| `noauto` | `false` | Disables the automatic mode (wins over `auto`); same as `--no-auto`. |
 | `start_on` | `false` | Same as `--start-on`: hold the inhibitor from start. |
-| `interval_secs` | `5` | Poll period for media and colour re-read, `>= 1`. |
+| `theme_recheck` | `false` | Re-read the theme before every announcement; by default the hook updates the colour. |
 | `color.mode` | `"theme"` | `theme` — panel theme text colour (otherwise contrast), `auto` — contrast to the panel background only, `fixed` — use `fg`. |
 | `color.theme` | — | Name of the LXQt theme to take the colour from instead of the active one from `lxqt.conf`. Lets the icon be independent of the panel theme and `lxqt-panel`. |
 | `color.fg` | `"#ffffff"` | Icon colour for `mode = "fixed"`, `#rrggbb`. |
@@ -120,8 +146,11 @@ An annotated example is `config.toml` in the repository (comments in English;
 the Russian reference is [README.ru.md](README.ru.md)). An unknown key or a
 wrong type rejects the whole file (the reason goes to stderr) and the program
 continues on the remaining layers and defaults. A bad value of a single key
-(`mode = "rainbow"`, `fg = "white"`, `interval_secs = 0`) does not reject the
-file: the key is ignored with a warning.
+(`mode = "rainbow"`, `fg = "white"`) does not reject the file: the key is
+ignored with a warning.
+
+The `interval_secs` key is no longer used: there is no polling. An old config
+containing it is not rejected — the key is silently ignored.
 
 The config is read once at start — restart the program after editing it.
 
@@ -176,8 +205,9 @@ or Waybar; `XDG_CURRENT_DESKTOP` may describe the session, not the panel):
 * Waybar: `style.css` (`window#waybar`, `window.background`, `*`);
 * swaybar: `background` from `~/.config/sway/bar`.
 
-The colour is re-read on every `-i` tick, so a theme change is picked up without
-a restart.
+The colour is read at startup and updated by inotify events on theme files;
+`SIGHUP` re-reads it on demand. By default it is not re-read before every
+announcement — enable `theme_recheck` for that. No restart is needed.
 
 ```bash
 ./target/release/tray-idle-inhibitor --dump-icons
@@ -197,8 +227,8 @@ to 19.0:1.
 - A StatusNotifier host in the panel: `lxqt-panel`, `waybar` or another tray.
 - logind on the system D-Bus (`org.freedesktop.login1`) so the inhibitor is
   visible to `systemctl`/`swayidle` in `BlockInhibited`.
-- `playerctl` — only for `--auto`; without it the program works but ignores
-  media (the reason is printed to stderr once).
+- MPRIS on the D-Bus session bus — only for `--auto`; without the bus the
+  program works but ignores media (the reason is printed to stderr once).
 
 If the inhibitor cannot be raised by at least one of the ways, the program
 prints the reason to stderr and keeps running: one working path is already
@@ -260,17 +290,20 @@ X-LXQt-Need-Tray=true
 
 * `src/wayland.rs` — surface + buffer + `zwp_idle_inhibitor_v1`.
 * `src/logind.rs` — `Inhibit("idle")` on the system D-Bus, holds the fd.
-* `src/main.rs` — the `ksni` tray, events (click/sync/quit), `Hold`, locales.
+* `src/main.rs` — the `ksni` tray, the decision and state announcement, `Hold`.
 * `src/config.rs` — reading and merging `config.toml` (XDG), value checks.
 * `src/icons.rs` — 22×22 ARGB32 icons and a PNG encoder.
 * `src/theme.rs` — icon colour by theme, background and panel text colour.
-* `src/media.rs` — MPRIS check via `playerctl`.
+* `src/media.rs` — event-driven MPRIS: `PropertiesChanged` and `NameOwnerChanged`.
+* `src/theme_watch.rs` — inotify hook for theme files.
 
 ## What has been verified
 
-* `cargo test` — 22 tests (colour, contrast, qss/palette/icon parsing, config
+* `cargo test` — 30 tests (colour, contrast, qss/palette/icon parsing, config
   merging, single instance and refusal when the lock file is unavailable, the
-  "manual beats auto" rule, help selection by locale).
+  "manual beats auto" rule, the default automatic mode and `noauto`, the
+  `theme_recheck` option and flag parsing, MPRIS aggregation, the inotify hook,
+  help selection by locale).
 * Creating the wayland inhibitor: under `WAYLAND_DEBUG=1` the requests go in
   the right order — `create_surface → create_pool(4) → create_buffer(1×1,
   Argb8888) → attach → commit → create_inhibitor`.

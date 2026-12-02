@@ -13,13 +13,14 @@
 use std::path::{Path, PathBuf};
 
 const APP: &str = "tray-idle-inhibitor";
-const DEFAULT_INTERVAL_SECS: u64 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub auto: bool,
     pub start_on: bool,
-    pub interval_secs: u64,
+    /// Перечитывать тему перед каждым объявлением состояния. По умолчанию
+    /// выключено: цвет обновляется хуком (inotify/SIGHUP).
+    pub theme_recheck: bool,
     pub color: Color,
 }
 
@@ -45,9 +46,11 @@ pub enum ColorMode {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            auto: false,
+            // Авторежим включён по умолчанию; отказ — `noauto = true`
+            // или `--no-auto`.
+            auto: true,
             start_on: false,
-            interval_secs: DEFAULT_INTERVAL_SECS,
+            theme_recheck: false,
             color: Color {
                 mode: ColorMode::Theme,
                 theme: None,
@@ -62,7 +65,12 @@ impl Default for Config {
 #[serde(deny_unknown_fields)]
 struct Patch {
     auto: Option<bool>,
+    /// Явный отказ от авторежима: сильнее `auto` (и `--auto` не нужен).
+    noauto: Option<bool>,
     start_on: Option<bool>,
+    theme_recheck: Option<bool>,
+    /// Устаревший ключ: программа больше ничего не опрашивает по таймеру.
+    /// Оставлен, чтобы старый конфиг не отбрасывался целиком.
     interval_secs: Option<u64>,
     color: Option<ColorPatch>,
 }
@@ -80,19 +88,19 @@ impl Config {
         if let Some(v) = patch.auto {
             self.auto = v;
         }
+        // Явный `noauto = true` сильнее `auto` в том же слое.
+        if patch.noauto == Some(true) {
+            self.auto = false;
+        }
         if let Some(v) = patch.start_on {
             self.start_on = v;
         }
-        if let Some(v) = patch.interval_secs {
-            if v == 0 {
-                eprintln!(
-                    "tray-idle-inhibitor: config: interval_secs = 0, {} {DEFAULT_INTERVAL_SECS}",
-                    crate::locale::tr("беру", "using")
-                );
-            } else {
-                self.interval_secs = v;
-            }
+        if let Some(v) = patch.theme_recheck {
+            self.theme_recheck = v;
         }
+        // `interval_secs` из старого конфига молча игнорируется: опроса нет,
+        // но файл из-за устаревшего ключа не отбрасывается.
+        let _ = patch.interval_secs;
         let Some(color) = patch.color else { return };
         if let Some(mode) = color.mode {
             match mode.trim().to_ascii_lowercase().as_str() {
@@ -135,8 +143,8 @@ fn warn_if_differs_from_defaults(cfg: &Config, path: &Path) {
     if cfg.start_on != defaults.start_on {
         diff.push("start_on".into());
     }
-    if cfg.interval_secs != defaults.interval_secs {
-        diff.push("interval_secs".into());
+    if cfg.theme_recheck != defaults.theme_recheck {
+        diff.push("theme_recheck".into());
     }
     if cfg.color.mode != defaults.color.mode {
         diff.push("color.mode".into());
@@ -245,37 +253,65 @@ mod tests {
     }
 
     #[test]
+    fn auto_is_on_by_default() {
+        assert!(Config::default().auto);
+        assert!(merged("").auto);
+    }
+
+    #[test]
+    fn theme_recheck_is_off_by_default() {
+        assert!(!Config::default().theme_recheck);
+        assert!(!merged("").theme_recheck);
+        assert!(merged("theme_recheck = true\n").theme_recheck);
+    }
+
+    #[test]
+    fn noauto_turns_auto_off() {
+        assert!(!merged("noauto = true\n").auto);
+        // Явный отказ сильнее `auto` в том же слое.
+        assert!(!merged("auto = true\nnoauto = true\n").auto);
+        // `noauto = false` ничего не включает и не выключает.
+        assert!(merged("noauto = false\n").auto);
+        // Старый способ тоже работает.
+        assert!(!merged("auto = false\n").auto);
+    }
+
+    #[test]
     fn user_keys_override_defaults() {
         let cfg = merged(
-            "auto = true\nstart_on = true\ninterval_secs = 30\n\
+            "start_on = true\n\
              [color]\nmode = \"fixed\"\nfg = \"#102030\"\n",
         );
         assert!(cfg.auto);
         assert!(cfg.start_on);
-        assert_eq!(cfg.interval_secs, 30);
         assert_eq!(cfg.color.mode, ColorMode::Fixed);
         assert_eq!(cfg.color.fg, (16, 32, 48));
     }
 
     #[test]
     fn partial_patch_keeps_other_keys() {
-        let mut cfg = merged("interval_secs = 9\n[color]\ntheme = \"system\"\n");
+        let mut cfg = merged("start_on = true\nnoauto = true\n[color]\ntheme = \"system\"\n");
         cfg.apply(toml::from_str("auto = true").expect("toml"));
         assert!(cfg.auto);
-        assert_eq!(cfg.interval_secs, 9);
+        assert!(cfg.start_on);
         assert_eq!(cfg.color.theme.as_deref(), Some("system"));
         assert_eq!(cfg.color.mode, ColorMode::Theme);
     }
 
     #[test]
     fn bad_values_are_ignored() {
-        let cfg = merged(
-            "interval_secs = 0\n[color]\nmode = \"rainbow\"\nfg = \"white\"\ntheme = \"  \"\n",
-        );
-        assert_eq!(cfg.interval_secs, DEFAULT_INTERVAL_SECS);
+        let cfg = merged("[color]\nmode = \"rainbow\"\nfg = \"white\"\ntheme = \"  \"\n");
         assert_eq!(cfg.color.mode, ColorMode::Theme);
         assert_eq!(cfg.color.fg, (255, 255, 255));
         assert_eq!(cfg.color.theme, None);
+    }
+
+    #[test]
+    fn obsolete_interval_key_is_ignored_not_fatal() {
+        // Старый конфиг с interval_secs не должен отбрасываться целиком:
+        // остальные ключи продолжают работать.
+        let cfg = merged("interval_secs = 3\nauto = true\n");
+        assert!(cfg.auto);
     }
 
     #[test]

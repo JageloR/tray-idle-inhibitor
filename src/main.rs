@@ -4,20 +4,21 @@ mod locale;
 mod logind;
 mod media;
 mod theme;
+mod theme_watch;
 mod wayland;
 
 use icons::Rgb;
 use ksni::menu::StandardItem;
-use ksni::{Icon, MenuItem, ToolTip, Tray, TrayMethods};
+use ksni::{Handle, Icon, MenuItem, ToolTip, Tray, TrayMethods};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 /// Итоговые настройки запуска: конфиг, поверх него флаги командной строки.
 struct Options {
     auto: bool,
     start_on: bool,
-    interval: Duration,
+    theme_recheck: bool,
     color: config::Color,
 }
 
@@ -27,17 +28,29 @@ impl Options {
     }
 }
 
-/// `--help`/`--auto` поверх значений из файлов; `--interval` перекрывает
-/// `interval_secs`, но не затирает `auto`/`start_on` из конфига.
+/// `--help`/`--auto` поверх значений из файлов.
 fn base_options() -> Options {
     let cfg = config::load();
     theme::set_theme(cfg.color.theme.clone());
     Options {
         auto: cfg.auto,
         start_on: cfg.start_on,
-        interval: Duration::from_secs(cfg.interval_secs),
+        theme_recheck: cfg.theme_recheck,
         color: cfg.color,
     }
+}
+
+/// Флаги, которые только меняют поведение; `true` — флаг распознан.
+fn apply_flag(opts: &mut Options, arg: &str) -> bool {
+    match arg {
+        "--auto" => opts.auto = true,
+        "--no-auto" | "--noauto" => opts.auto = false,
+        "--start-on" => opts.start_on = true,
+        "--theme-recheck" => opts.theme_recheck = true,
+        "--no-theme-recheck" => opts.theme_recheck = false,
+        _ => return false,
+    }
+    true
 }
 
 fn parse_args() -> Result<Option<Options>, String> {
@@ -53,35 +66,11 @@ fn parse_args() -> Result<Option<Options>, String> {
         return Ok(None);
     }
     let mut opts = base_options();
-    let mut interval = None;
-    let mut i = 0;
-    while i < args.len() {
-        let (flag, inline) = match args[i].split_once('=') {
-            Some((f, v)) => (f, Some(v.to_string())),
-            None => (args[i].as_str(), None),
-        };
-        let mut value = |name: &str| -> Result<String, String> {
-            match &inline {
-                Some(v) => Ok(v.clone()),
-                None => {
-                    i += 1;
-                    args.get(i)
-                        .cloned()
-                        .ok_or_else(|| locale::missing_value(name))
-                }
-            }
-        };
-        match flag {
-            "--auto" => opts.auto = true,
-            "--start-on" => opts.start_on = true,
-            "-i" | "--interval" => {
-                let v = value(flag)?;
-                let s: u64 = v.parse().map_err(|_| locale::seconds_expected(flag))?;
-                if s < 1 {
-                    return Err(locale::minimum_one(flag));
-                }
-                interval = Some(Duration::from_secs(s));
-            }
+    for arg in &args {
+        if apply_flag(&mut opts, arg) {
+            continue;
+        }
+        match arg.as_str() {
             "--dump-icons" => {
                 let color = opts.color();
                 std::fs::write("inhibit.png", icons::png(&icons::coffee(color)))
@@ -113,44 +102,56 @@ fn parse_args() -> Result<Option<Options>, String> {
             }
             other => return Err(locale::unknown_option(other)),
         }
-        i += 1;
-    }
-    if let Some(interval) = interval {
-        opts.interval = interval;
     }
     Ok(Some(opts))
 }
 
 enum Event {
     Toggle,
-    /// Инхибитор нужно привести к состоянию: Some(true) — держать, false — отпустить.
-    Sync,
+    /// Медиа-наблюдатель: играет ли сейчас хоть один плеер.
+    Media(bool),
+    /// Изменились файлы темы: перечитать цвет и объявить.
+    Theme,
+    /// SIGHUP: перечитать тему и (при авторежиме) медиа.
+    Resync,
     Quit,
 }
 
+/// Состояние инхибитора — единственный источник правды для иконки и подписи.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Inhibit {
+    Idle,
+    Active,
+}
+
+impl Inhibit {
+    fn from_active(active: bool) -> Self {
+        if active {
+            Self::Active
+        } else {
+            Self::Idle
+        }
+    }
+}
+
 struct TrayApp {
-    /// Пользователь включил (ручной режим), независимо от медиа.
-    manual: bool,
-    /// Фактически держим ли инхибитор.
-    active: bool,
+    state: Inhibit,
     color: Rgb,
     tx: UnboundedSender<Event>,
 }
 
 impl TrayApp {
     fn icon(&self) -> Icon {
-        if self.active {
-            icons::coffee(self.color)
-        } else {
-            icons::moon(self.color)
+        match self.state {
+            Inhibit::Active => icons::coffee(self.color),
+            Inhibit::Idle => icons::moon(self.color),
         }
     }
 
     fn label(&self) -> &'static str {
-        if self.active {
-            locale::tr("Инхибитор включён", "Inhibitor on")
-        } else {
-            locale::tr("Сон разрешён", "Sleep allowed")
+        match self.state {
+            Inhibit::Active => locale::tr("Инхибитор включён", "Inhibitor on"),
+            Inhibit::Idle => locale::tr("Сон разрешён", "Sleep allowed"),
         }
     }
 }
@@ -194,11 +195,11 @@ impl Tray for TrayApp {
             }),
             MenuItem::Separator,
             MenuItem::Standard(StandardItem {
-                label: if self.active {
-                    locale::tr("Разрешить сон", "Allow sleep").into()
-                } else {
-                    locale::tr("Не давать уснуть", "Keep awake").into()
-                },
+                label: match self.state {
+                    Inhibit::Active => locale::tr("Разрешить сон", "Allow sleep"),
+                    Inhibit::Idle => locale::tr("Не давать уснуть", "Keep awake"),
+                }
+                .into(),
                 activate: Box::new(|t: &mut Self| {
                     let _ = t.tx.send(Event::Toggle);
                 }),
@@ -276,6 +277,66 @@ async fn sync_holder(holder: &mut Option<Hold>, want: bool) {
         (true, false) => *holder = acquire().await,
         (false, true) => *holder = None,
         _ => {}
+    }
+}
+
+/// Решение и его исполнение. Состояние меняется только здесь — по событию,
+/// а не по таймеру; объявление в трее следует за фактическим результатом.
+struct Core {
+    /// Пользователь включил инхибитор вручную, независимо от медиа.
+    manual: bool,
+    /// Ручное выключение подавляет auto, пока медиа не остановится.
+    audio_suppressed: bool,
+    holder: Option<Hold>,
+    /// Текущий цвет: читается при старте, по хуку темы и, если включён
+    /// `theme_recheck`, перед объявлением состояния.
+    color: Rgb,
+    /// Что уже объявлено: иконка и подпись строятся только из этих значений.
+    announced: Inhibit,
+    announced_color: Rgb,
+}
+
+impl Core {
+    fn new(start_on: bool, color: Rgb) -> Self {
+        Self {
+            manual: start_on,
+            audio_suppressed: false,
+            holder: None,
+            color,
+            announced: Inhibit::Idle,
+            announced_color: color,
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.holder.is_some()
+    }
+
+    /// Исполнить решение: поднять оба инхибитора или отпустить.
+    async fn apply(&mut self, playing: bool) {
+        if !playing {
+            self.audio_suppressed = false;
+        }
+        let want = want_inhibit(self.manual, playing, self.audio_suppressed);
+        sync_holder(&mut self.holder, want).await;
+    }
+
+    /// Объявить фактическое состояние. Тема перечитывается здесь — перед
+    /// объявлением, а не по таймеру. Если ничего не изменилось, объявления нет.
+    async fn declare(&mut self, handle: &Handle<TrayApp>) {
+        let state = Inhibit::from_active(self.active());
+        if state == self.announced && self.color == self.announced_color {
+            return;
+        }
+        self.announced = state;
+        self.announced_color = self.color;
+        let color = self.color;
+        handle
+            .update(move |t: &mut TrayApp| {
+                t.state = state;
+                t.color = color;
+            })
+            .await;
     }
 }
 
@@ -364,76 +425,92 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (tx, mut rx) = unbounded_channel();
 
-    let manual_start = opts.start_on;
-    let mut manual = manual_start;
-    let mut holder: Option<Hold> = None;
-    if manual_start {
-        holder = acquire().await;
-    }
+    // Исходное состояние мира читается один раз — до первого объявления,
+    // чтобы иконка с первого кадра совпадала с реальностью.
+    let mut playing = opts.auto && media::any_playing().await;
+    let color = opts.color();
+    let mut core = Core::new(opts.start_on, color);
+    core.apply(playing).await;
 
     let tray = TrayApp {
-        manual,
-        active: holder.is_some(),
-        color: opts.color(),
+        state: Inhibit::from_active(core.active()),
+        color,
         tx: tx.clone(),
     };
     let handle = tray.spawn().await?;
+    core.announced = Inhibit::from_active(core.active());
 
-    // Периодические события: проверка медиа (в --auto) и перечитывание цвета.
+    // Медиа: подписка на MPRIS, а не опрос. Изменение приходит сигналом.
+    if opts.auto {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            media::watch(move |playing| tx.send(Event::Media(playing)).is_ok()).await;
+        });
+    }
+
+    // Оформление: правка файлов темы — событие inotify, а не таймер.
     {
         let tx = tx.clone();
-        let interval = opts.interval;
+        theme_watch::spawn(theme::watch_dirs(opts.color.mode), move || {
+            let _ = tx.send(Event::Theme);
+        });
+    }
+
+    // SIGHUP — ручной хук: перечитать тему и медиа, объявить заново.
+    if let Ok(mut hup) = signal(SignalKind::hangup()) {
+        let tx = tx.clone();
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(interval);
-            loop {
-                tick.tick().await;
-                if tx.send(Event::Sync).is_err() {
+            while hup.recv().await.is_some() {
+                if tx.send(Event::Resync).is_err() {
                     break;
                 }
             }
         });
     }
 
-    let mut shutdown = false;
-    // Медиа в --auto держит инхибитор, пока что-то играет. Ручное выключение
-    // приостанавливает auto, пока медиа не остановится: пауза или конец
-    // воспроизведения возвращают auto в дело.
-    let mut audio_suppressed = false;
-    while !shutdown {
+    loop {
         let Some(ev) = rx.recv().await else { break };
         match ev {
             Event::Toggle => {
-                let playing = opts.auto && media::any_playing().await;
-                (manual, audio_suppressed) = toggle_state(holder.is_some(), playing);
-                let want = want_inhibit(manual, playing, audio_suppressed);
-                sync_holder(&mut holder, want).await;
-                // если инхибитор не удалось поднять, ручное состояние не должно врать
-                manual = holder.is_some();
-            }
-            Event::Sync => {
-                let playing = opts.auto && media::any_playing().await;
-                if !playing {
-                    audio_suppressed = false;
+                let (manual, suppressed) = toggle_state(core.active(), playing);
+                core.manual = manual;
+                core.audio_suppressed = suppressed;
+                if opts.theme_recheck {
+                    core.color = opts.color();
                 }
-                let want = want_inhibit(manual, playing, audio_suppressed);
-                sync_holder(&mut holder, want).await;
+                core.apply(playing).await;
+                // Если инхибитор не удалось поднять, ручное состояние не должно врать.
+                core.manual = core.active();
             }
-            Event::Quit => shutdown = true,
+            Event::Media(now) => {
+                playing = now;
+                if opts.theme_recheck {
+                    core.color = opts.color();
+                }
+                core.apply(playing).await;
+            }
+            Event::Theme => {
+                core.color = opts.color();
+            }
+            Event::Resync => {
+                core.color = opts.color();
+                // Перечитывание медиа — в отдельной задаче: зависший плеер
+                // не должен задерживать клики и объявление темы.
+                if opts.auto {
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let playing = media::any_playing().await;
+                        let _ = tx.send(Event::Media(playing));
+                    });
+                }
+                core.apply(playing).await;
+            }
+            Event::Quit => break,
         }
-
-        let active = holder.is_some();
-        let color = opts.color();
-        let manual_now = manual;
-        handle
-            .update(move |t: &mut TrayApp| {
-                t.active = active;
-                t.color = color;
-                t.manual = manual_now;
-            })
-            .await;
+        core.declare(&handle).await;
     }
 
-    drop(holder);
+    drop(core);
     handle.shutdown().await;
     Ok(())
 }
@@ -446,6 +523,42 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tii-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("tray-idle-inhibitor.lock")
+    }
+
+    fn options() -> Options {
+        Options {
+            auto: true,
+            start_on: false,
+            theme_recheck: false,
+            color: config::Color {
+                mode: config::ColorMode::Theme,
+                theme: None,
+                fg: (255, 255, 255),
+            },
+        }
+    }
+
+    #[test]
+    fn media_flags_follow_command_line_order() {
+        let mut o = options();
+        assert!(apply_flag(&mut o, "--no-auto"));
+        assert!(!o.auto);
+        assert!(apply_flag(&mut o, "--auto"));
+        assert!(o.auto);
+        // `--noauto` — тот же отказ под другим именем.
+        assert!(apply_flag(&mut o, "--noauto"));
+        assert!(!o.auto);
+    }
+
+    #[test]
+    fn theme_recheck_flag_toggles() {
+        let mut o = options();
+        assert!(!o.theme_recheck);
+        assert!(apply_flag(&mut o, "--theme-recheck"));
+        assert!(o.theme_recheck);
+        assert!(apply_flag(&mut o, "--no-theme-recheck"));
+        assert!(!o.theme_recheck);
+        assert!(!apply_flag(&mut o, "--bogus"));
     }
 
     #[test]
