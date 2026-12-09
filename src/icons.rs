@@ -1,33 +1,8 @@
 use ksni::Icon;
 
+pub use tray_common::Rgb;
+
 pub const SIZE: usize = 22;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Rgb {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-}
-
-impl Rgb {
-    pub fn luminance(self) -> f64 {
-        fn ch(v: u8) -> f64 {
-            let c = v as f64 / 255.0;
-            if c <= 0.03928 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        }
-        0.2126 * ch(self.r) + 0.7152 * ch(self.g) + 0.0722 * ch(self.b)
-    }
-
-    pub fn contrast(self, other: Rgb) -> f64 {
-        let (a, b) = (self.luminance(), other.luminance());
-        let (hi, lo) = if a > b { (a, b) } else { (b, a) };
-        (hi + 0.05) / (lo + 0.05)
-    }
-}
 
 /// ARGB32 network byte order — так его ждёт StatusNotifierItem.
 fn fg(color: Rgb, alpha: u8) -> [u8; 4] {

@@ -206,9 +206,10 @@ qt5ct/KDE-схему мимо `lxqt.conf`, наши источники оста�
 # inhibit.png / sleep.png — цвет #313639 на панели #f0f0f0, контраст 10.7:1
 ```
 
-Проверено на 12 темах LXQt (light, dark, graphite, Clearlooks, system, silver,
-Valendas, Arch-Colors, ambiance, frost, kvantum, Leech) — контраст от 9.8:1
-до 19.0:1.
+До миграции цветовая логика 0.1.5 проверялась на 12 темах LXQt (light, dark,
+graphite, Clearlooks, system, silver, Valendas, Arch-Colors, ambiance, frost,
+kvantum, Leech) — контраст от 9.8:1 до 19.0:1. Миграция 0.1.6 сверена с 0.1.5
+побайтово на сценариях default, fixed, auto, theme и theme-override.
 
 ## Требования
 
@@ -229,6 +230,9 @@ Valendas, Arch-Colors, ambiance, frost, kvantum, Leech) — контраст о�
 ```bash
 cargo build --release
 ```
+
+`tray-common 0.1.0` скачивается Cargo с crates.io; отдельный системный пакет
+для него не нужен.
 
 ## Установка
 
@@ -284,13 +288,17 @@ X-LXQt-Need-Tray=true
 * `src/locale.rs` — справка и подписи на русском или английском по локали.
 * `src/config.rs` — чтение и слияние `config.toml` (XDG), проверка значений.
 * `src/icons.rs` — иконки 22×22 ARGB32 и PNG-кодировщик.
-* `src/theme.rs` — цвет иконки по теме, фону и цвету шрифта панели.
 * `src/media.rs` — событийный MPRIS: сигналы `PropertiesChanged` и `NameOwnerChanged`.
-* `src/theme_watch.rs` — inotify-хук на файлы темы.
+* `tray-common` — цвет темы/QSS/палитры, inotify-хук, пути XDG, блокировка
+  одного экземпляра и выбор локали. Скачивается с crates.io как
+  `tray-common 0.1.0`.
 
 ## Что проверено
 
-* `cargo test` — 30 тестов (цвет, контраст, разбор qss/палитры/иконок, слияние конфига, единственный экземпляр и отказ при недоступном lock-файле, правило «ручное сильнее auto», авторежим по умолчанию и `noauto`, `theme_recheck`, разбор флагов, агрегат MPRIS, inotify-хук, выбор языка по локали).
+* `cargo test` — 22 теста (слияние конфига, пиксели иконок, правило «ручное
+  сильнее auto», авторежим по умолчанию и `noauto`, `theme_recheck`, разбор
+  флагов, агрегат MPRIS, выбор языка по локали). Тесты цвета, inotify и
+  блокировки живут в `tray-common`.
 * Создание wayland-инхибитора: по `WAYLAND_DEBUG=1` запросы идут в правильном
   порядке — `create_surface → create_pool(4) → create_buffer(1×1, Argb8888) →
   attach → commit → create_inhibitor`.

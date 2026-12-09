@@ -3,40 +3,43 @@ mod icons;
 mod locale;
 mod logind;
 mod media;
-mod theme;
-mod theme_watch;
 mod wayland;
 
 use icons::Rgb;
 use ksni::menu::StandardItem;
 use ksni::{Handle, Icon, MenuItem, ToolTip, Tray, TrayMethods};
-use std::path::{Path, PathBuf};
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tray_common::Theme;
 
 /// Итоговые настройки запуска: конфиг, поверх него флаги командной строки.
 struct Options {
     auto: bool,
     start_on: bool,
     theme_recheck: bool,
-    color: config::Color,
+    theme: Theme,
 }
 
 impl Options {
     fn color(&self) -> Rgb {
-        theme::icon_color(self.color.mode, self.color.fg)
+        self.theme.icon_color()
     }
 }
 
 /// `--help`/`--auto` поверх значений из файлов.
 fn base_options() -> Options {
     let cfg = config::load();
-    theme::set_theme(cfg.color.theme.clone());
+    let theme = Theme::new(
+        tray_common::Xdg::from_env(),
+        cfg.color.mode.into(),
+        cfg.color.fg.into(),
+    )
+    .with_name(cfg.color.theme.clone());
     Options {
         auto: cfg.auto,
         start_on: cfg.start_on,
         theme_recheck: cfg.theme_recheck,
-        color: cfg.color,
+        theme,
     }
 }
 
@@ -73,6 +76,7 @@ fn parse_args() -> Result<Option<Options>, String> {
         match arg.as_str() {
             "--dump-icons" => {
                 let color = opts.color();
+                let panel = opts.theme.panel_background().unwrap_or(Rgb::TEXT_ON_LIGHT);
                 std::fs::write("inhibit.png", icons::png(&icons::coffee(color)))
                     .map_err(|e| e.to_string())?;
                 std::fs::write("sleep.png", icons::png(&icons::moon(color)))
@@ -84,11 +88,11 @@ fn parse_args() -> Result<Option<Options>, String> {
                     color.g,
                     color.b,
                     locale::tr("на панели", "on panel"),
-                    theme::panel_bg().r,
-                    theme::panel_bg().g,
-                    theme::panel_bg().b,
+                    panel.r,
+                    panel.g,
+                    panel.b,
                     locale::tr("контраст", "contrast"),
-                    theme::panel_bg().contrast(color)
+                    panel.contrast(color)
                 );
                 return Ok(None);
             }
@@ -340,60 +344,6 @@ impl Core {
     }
 }
 
-/// Единственный экземпляр: `flock` на `$XDG_RUNTIME_DIR/tray-idle-inhibitor.lock`.
-/// Блокировку снимает ядро при завершении процесса, поэтому протухших файлов
-/// не бывает, а путь не зависит от того, откуда запущен бинарник.
-struct InstanceLock {
-    /// Файл держим открытым: закрытие снимает блокировку.
-    _file: std::fs::File,
-}
-
-fn lock_path() -> PathBuf {
-    match std::env::var("XDG_RUNTIME_DIR")
-        .ok()
-        .filter(|d| !d.trim().is_empty())
-    {
-        Some(dir) => Path::new(&dir).join("tray-idle-inhibitor.lock"),
-        // Общий /tmp: имя с uid, иначе пользователи блокировали бы друг друга.
-        None => std::env::temp_dir().join(format!("tray-idle-inhibitor-{}.lock", unsafe {
-            libc::geteuid()
-        })),
-    }
-}
-
-/// `Ok(Some)` — блокировка наша, `Ok(None)` — занято другим экземпляром,
-/// `Err` — файл недоступен, тогда работаем без защиты от дублей.
-fn acquire_lock(path: &Path) -> std::io::Result<Option<InstanceLock>> {
-    use std::io::Write;
-    use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(path)?;
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        let err = std::io::Error::last_os_error();
-        return match err.kind() {
-            std::io::ErrorKind::WouldBlock => Ok(None),
-            _ => Err(err),
-        };
-    }
-    let _ = file.set_len(0);
-    let _ = writeln!(file, "{}", std::process::id());
-    Ok(Some(InstanceLock { _file: file }))
-}
-
-/// pid из lock-файла — только для сообщения о дубле.
-fn lock_owner(path: &Path) -> Option<String> {
-    let pid = std::fs::read_to_string(path).ok()?;
-    let pid = pid.trim().to_string();
-    (!pid.is_empty()).then_some(pid)
-}
-
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(opts) = parse_args().map_err(|e| {
@@ -404,11 +354,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
 
-    let lock_path = lock_path();
-    let _lock = match acquire_lock(&lock_path) {
+    let lock_path = tray_common::lock_path("tray-idle-inhibitor");
+    let _lock = match tray_common::acquire(&lock_path) {
         Ok(Some(lock)) => Some(lock),
         Ok(None) => {
-            let pid = lock_owner(&lock_path)
+            let pid = tray_common::owner(&lock_path)
                 .map(|pid| format!(" (pid {pid})"))
                 .unwrap_or_default();
             eprintln!("tray-idle-inhibitor: уже запущен{pid}, второй экземпляр не нужен");
@@ -449,12 +399,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Оформление: правка файлов темы — событие inotify, а не таймер.
-    {
+    let _theme_watcher = {
         let tx = tx.clone();
-        theme_watch::spawn(theme::watch_dirs(opts.color.mode), move || {
-            let _ = tx.send(Event::Theme);
-        });
-    }
+        let watch_theme = opts.theme.clone();
+        match tray_common::watch::spawn(
+            move || watch_theme.watch_dirs(),
+            move || {
+                let _ = tx.send(Event::Theme);
+            },
+        ) {
+            Ok(watcher) => Some(watcher),
+            Err(e) => {
+                eprintln!(
+                    "tray-idle-inhibitor: наблюдение за темой не запущено: {e}; \
+                     SIGHUP перечитывает тему вручную"
+                );
+                None
+            }
+        }
+    };
 
     // SIGHUP — ручной хук: перечитать тему и медиа, объявить заново.
     if let Ok(mut hup) = signal(SignalKind::hangup()) {
@@ -519,22 +482,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
-    fn temp_lock(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("tii-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join("tray-idle-inhibitor.lock")
-    }
-
     fn options() -> Options {
         Options {
             auto: true,
             start_on: false,
             theme_recheck: false,
-            color: config::Color {
-                mode: config::ColorMode::Theme,
-                theme: None,
-                fg: (255, 255, 255),
-            },
+            theme: Theme::new(
+                tray_common::Xdg::empty(),
+                config::ColorMode::Theme.into(),
+                Rgb::TEXT_ON_DARK,
+            ),
         }
     }
 
@@ -588,35 +545,5 @@ mod tests {
         // Инхибитор выключен: клик включает ручной режим.
         assert_eq!(toggle_state(false, true), (true, false));
         assert_eq!(toggle_state(false, false), (true, false));
-    }
-
-    #[test]
-    fn second_instance_is_rejected() {
-        let path = temp_lock("lock");
-        let first = acquire_lock(&path)
-            .expect("открытие lock-файла")
-            .expect("первый экземпляр берёт блокировку");
-        assert!(
-            matches!(acquire_lock(&path), Ok(None)),
-            "второй экземпляр не должен её взять"
-        );
-        let pid = std::process::id().to_string();
-        assert_eq!(lock_owner(&path).as_deref(), Some(pid.as_str()));
-        drop(first);
-        assert!(
-            matches!(acquire_lock(&path), Ok(Some(_))),
-            "после завершения блокировка свободна"
-        );
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn missing_directory_is_an_error_not_busy() {
-        let dir = std::env::temp_dir().join(format!("tii-gone-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(
-            acquire_lock(&dir.join("tray-idle-inhibitor.lock")).is_err(),
-            "нет каталога — это ошибка, а не «занято»"
-        );
     }
 }

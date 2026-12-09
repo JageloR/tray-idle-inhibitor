@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `src/theme.rs`, `src/theme_watch.rs`, the lock helpers and the locale
+  selection are replaced by the shared `tray-common` crate. The application
+  keeps its config schema, icon drawing, Wayland/logind code and MPRIS watcher.
+- `tray-common 0.1.0` is now a versioned dependency from crates.io; `Cargo.lock`
+  records its source and checksum. No separate system package is needed.
+- Locale selection now checks `LANGUAGE` before `LC_ALL`/`LC_MESSAGES`/`LANG`,
+  so `LANGUAGE=en:ru` is English. XDG data lookup now includes the default
+  `~/.local/share` and `/usr/local/share`; a user-installed LXQt theme can
+  become visible.
+- The colour, inotify and lock tests moved to `tray-common`; the application
+  test suite keeps the app-specific rules and is now 22 tests.
+
 ## [0.1.5] - 2026-12-02
 
 Event-driven state announcements, media auto mode on by default, `theme_recheck`.

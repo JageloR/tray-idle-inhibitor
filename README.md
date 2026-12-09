@@ -214,9 +214,11 @@ announcement — enable `theme_recheck` for that. No restart is needed.
 # inhibit.png / sleep.png — colour #313639 on panel #f0f0f0, contrast 10.7:1
 ```
 
-Verified on 12 LXQt themes (light, dark, graphite, Clearlooks, system, silver,
-Valendas, Arch-Colors, ambiance, frost, kvantum, Leech) — contrast from 9.8:1
-to 19.0:1.
+Before the migration, the 0.1.5 colour logic was checked on 12 LXQt themes
+(light, dark, graphite, Clearlooks, system, silver, Valendas, Arch-Colors,
+ambiance, frost, kvantum, Leech) — contrast from 9.8:1 to 19.0:1. The 0.1.6
+migration was compared byte-for-byte with 0.1.5 on default, fixed, auto,
+theme and theme-override scenarios.
 
 ## Requirements
 
@@ -293,17 +295,17 @@ X-LXQt-Need-Tray=true
 * `src/main.rs` — the `ksni` tray, the decision and state announcement, `Hold`.
 * `src/config.rs` — reading and merging `config.toml` (XDG), value checks.
 * `src/icons.rs` — 22×22 ARGB32 icons and a PNG encoder.
-* `src/theme.rs` — icon colour by theme, background and panel text colour.
 * `src/media.rs` — event-driven MPRIS: `PropertiesChanged` and `NameOwnerChanged`.
-* `src/theme_watch.rs` — inotify hook for theme files.
+* `tray-common` — theme/QSS/palette colour, the inotify hook, XDG paths, the
+  single-instance lock and locale detection. It is fetched from crates.io as
+  `tray-common 0.1.0`.
 
 ## What has been verified
 
-* `cargo test` — 30 tests (colour, contrast, qss/palette/icon parsing, config
-  merging, single instance and refusal when the lock file is unavailable, the
-  "manual beats auto" rule, the default automatic mode and `noauto`, the
-  `theme_recheck` option and flag parsing, MPRIS aggregation, the inotify hook,
-  help selection by locale).
+* `cargo test` — 22 tests (config merging, icon pixels, the "manual beats auto"
+  rule, the default automatic mode and `noauto`, the `theme_recheck` option and
+  flag parsing, MPRIS aggregation, help selection by locale). The colour,
+  inotify and lock tests live in `tray-common`.
 * Creating the wayland inhibitor: under `WAYLAND_DEBUG=1` the requests go in
   the right order — `create_surface → create_pool(4) → create_buffer(1×1,
   Argb8888) → attach → commit → create_inhibitor`.

@@ -10,7 +10,7 @@
 //! указанные в нём ключи. Флаги командной строки сильнее конфига. Файл
 //! читается один раз при запуске.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const APP: &str = "tray-idle-inhibitor";
 
@@ -41,6 +41,16 @@ pub enum ColorMode {
     Auto,
     /// Всегда `fg`.
     Fixed,
+}
+
+impl From<ColorMode> for tray_common::ColorMode {
+    fn from(mode: ColorMode) -> Self {
+        match mode {
+            ColorMode::Theme => Self::Theme,
+            ColorMode::Auto => Self::Auto,
+            ColorMode::Fixed => Self::Fixed,
+        }
+    }
 }
 
 impl Default for Config {
@@ -120,8 +130,8 @@ impl Config {
             self.color.theme = (!theme.is_empty()).then(|| theme.to_string());
         }
         if let Some(fg) = color.fg {
-            match crate::theme::hex_color(&fg) {
-                Some(rgb) => self.color.fg = rgb,
+            match tray_common::Rgb::parse_hex(&fg) {
+                Some(rgb) => self.color.fg = rgb.into(),
                 None => eprintln!(
                     "tray-idle-inhibitor: config: color.fg «{fg}» {} #rrggbb, {}",
                     crate::locale::tr("не", "is not"),
@@ -169,45 +179,17 @@ fn warn_if_differs_from_defaults(cfg: &Config, path: &Path) {
     }
 }
 
-fn config_file(dir: &Path) -> PathBuf {
-    dir.join(APP).join("config.toml")
-}
-
-/// `$XDG_CONFIG_DIRS` по спецификации — через двоеточие, по умолчанию `/etc/xdg`.
-fn system_file() -> Option<PathBuf> {
-    let raw = std::env::var("XDG_CONFIG_DIRS")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "/etc/xdg".to_string());
-    raw.split(':')
-        .filter(|p| !p.trim().is_empty())
-        .map(|d| config_file(Path::new(d)))
-        .find(|p| p.is_file())
-}
-
-/// Пользовательский файл: только `$XDG_CONFIG_HOME` (по умолчанию `~/.config`),
-/// без перебора `XDG_CONFIG_DIRS` — так требует спецификация.
-fn user_file() -> PathBuf {
-    if let Some(dir) = std::env::var("XDG_CONFIG_HOME")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-    {
-        return config_file(Path::new(&dir));
-    }
-    let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-    config_file(&home.join(".config"))
-}
-
 pub fn load() -> Config {
+    let xdg = tray_common::Xdg::from_env();
     let mut cfg = Config::default();
-    if let Some(path) = system_file() {
+    if let Some(path) = xdg.system_config(APP, "config.toml") {
         let before = cfg.clone();
         merge_file(&mut cfg, &path);
         if cfg != before {
             warn_if_differs_from_defaults(&cfg, &path);
         }
     }
-    let user = user_file();
+    let user = xdg.user_config(APP, "config.toml");
     if user.is_file() {
         merge_file(&mut cfg, &user);
     }

@@ -1,7 +1,7 @@
 //! Локализация справки и подписей трея: русский текст только при русской
 //! локали, все остальные видят английский.
 //!
-//! Локаль выбирается по стандартному приоритету `LC_ALL` → `LC_MESSAGES` →
+//! Локаль выбирается по приоритету `LANGUAGE` → `LC_ALL` → `LC_MESSAGES` →
 //! `LANG`. Пустая переменная пропускается, значение `C`/`POSIX` считается
 //! нерусским.
 
@@ -83,23 +83,9 @@ tray-idle-inhibitor — инхибитор idle (swayidle) в системном
   * logind  — Inhibit idle, виден в systemd-inhibit --list.
 ";
 
-/// Русская ли локаль у значения вида `ru_RU.UTF-8`, `ru-RU`, `ru`.
-pub fn is_russian_locale(value: Option<&str>) -> bool {
-    let Some(value) = value else { return false };
-    let value = value.trim().to_ascii_lowercase();
-    value == "ru" || value.starts_with("ru_") || value.starts_with("ru-")
-}
-
-/// Локаль процесса по приоритету `LC_ALL` → `LC_MESSAGES` → `LANG`.
+/// Локаль процесса по приоритету `LANGUAGE` → `LC_ALL` → `LC_MESSAGES` → `LANG`.
 pub fn russian() -> bool {
-    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(value) = std::env::var(var) {
-            if !value.trim().is_empty() {
-                return is_russian_locale(Some(&value));
-            }
-        }
-    }
-    false
+    tray_common::russian()
 }
 
 fn usage_for(ru: bool) -> &'static str {
@@ -146,22 +132,14 @@ mod tests {
     #[test]
     fn russian_locales_are_detected() {
         for value in ["ru", "ru_RU", "ru_RU.UTF-8", "ru-RU", "RU_ru"] {
-            assert!(is_russian_locale(Some(value)), "{value}");
+            assert!(tray_common::is_russian_locale(value), "{value}");
         }
     }
 
     #[test]
     fn other_locales_are_not_russian() {
-        for value in [
-            None,
-            Some(""),
-            Some("en_US.UTF-8"),
-            Some("C"),
-            Some("POSIX"),
-            Some("de_DE"),
-            Some("rux"),
-        ] {
-            assert!(!is_russian_locale(value), "{value:?}");
+        for value in ["", "en_US.UTF-8", "C", "POSIX", "de_DE", "rux"] {
+            assert!(!tray_common::is_russian_locale(value), "{value:?}");
         }
     }
 
