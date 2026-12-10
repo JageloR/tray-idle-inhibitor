@@ -9,12 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-10
+
+### Changed
+
+- `tray-common 0.1.1` from crates.io. The release fixes the package contents
+  of the shared crate; there are no functional changes in the inhibitor.
+
+## [0.1.6] - 2026-12-09
+
 ### Changed
 
 - `src/theme.rs`, `src/theme_watch.rs`, the lock helpers and the locale
   selection are replaced by the shared `tray-common` crate. The application
   keeps its config schema, icon drawing, Wayland/logind code and MPRIS watcher.
-- `tray-common 0.1.0` is now a versioned dependency from crates.io; `Cargo.lock`
+- `tray-common 0.1.0` became a versioned dependency from crates.io; `Cargo.lock`
   records its source and checksum. No separate system package is needed.
 - Locale selection now checks `LANGUAGE` before `LC_ALL`/`LC_MESSAGES`/`LANG`,
   so `LANGUAGE=en:ru` is English. XDG data lookup now includes the default

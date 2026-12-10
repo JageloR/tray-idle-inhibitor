@@ -298,7 +298,7 @@ X-LXQt-Need-Tray=true
 * `src/media.rs` — event-driven MPRIS: `PropertiesChanged` and `NameOwnerChanged`.
 * `tray-common` — theme/QSS/palette colour, the inotify hook, XDG paths, the
   single-instance lock and locale detection. It is fetched from crates.io as
-  `tray-common 0.1.0`.
+  `tray-common 0.1.1`.
 
 ## What has been verified
 

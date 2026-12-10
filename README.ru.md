@@ -231,7 +231,7 @@ kvantum, Leech) — контраст от 9.8:1 до 19.0:1. Миграция 0.
 cargo build --release
 ```
 
-`tray-common 0.1.0` скачивается Cargo с crates.io; отдельный системный пакет
+`tray-common 0.1.1` скачивается Cargo с crates.io; отдельный системный пакет
 для него не нужен.
 
 ## Установка
@@ -291,7 +291,7 @@ X-LXQt-Need-Tray=true
 * `src/media.rs` — событийный MPRIS: сигналы `PropertiesChanged` и `NameOwnerChanged`.
 * `tray-common` — цвет темы/QSS/палитры, inotify-хук, пути XDG, блокировка
   одного экземпляра и выбор локали. Скачивается с crates.io как
-  `tray-common 0.1.0`.
+  `tray-common 0.1.1`.
 
 ## Что проверено
 
