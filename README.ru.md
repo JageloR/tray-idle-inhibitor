@@ -161,7 +161,8 @@ English version: [README.md](README.md).
 2. `color` в `LXQtPanel { … }`;
 3. `color` в `LXQtPanel #BackgroundWidget { … }`;
 4. палитра темы, `window_text_color`;
-5. если шрифт не определён — чёрный/белый по яркости фона (порог 0.4);
+5. если шрифт не определён — тёмный или светлый текст с большим контрастом
+   по WCAG;
 6. нет фона — белый.
 
 Токены `palette(...)` в qss резолвятся из палитры той же темы. Тема берётся из
@@ -231,7 +232,7 @@ kvantum, Leech) — контраст от 9.8:1 до 19.0:1. Миграция 0.
 cargo build --release
 ```
 
-`tray-common 0.1.1` скачивается Cargo с crates.io; отдельный системный пакет
+`tray-common 0.1.2` скачивается Cargo с crates.io; отдельный системный пакет
 для него не нужен.
 
 ## Установка
@@ -291,7 +292,7 @@ X-LXQt-Need-Tray=true
 * `src/media.rs` — событийный MPRIS: сигналы `PropertiesChanged` и `NameOwnerChanged`.
 * `tray-common` — цвет темы/QSS/палитры, inotify-хук, пути XDG, блокировка
   одного экземпляра и выбор локали. Скачивается с crates.io как
-  `tray-common 0.1.1`.
+  `tray-common 0.1.2`.
 
 ## Что проверено
 

@@ -175,8 +175,8 @@ Source priority:
 2. `color` in `LXQtPanel { … }`;
 3. `color` in `LXQtPanel #BackgroundWidget { … }`;
 4. the theme palette, `window_text_color`;
-5. if no text colour is found — black or white by background luminance
-   (threshold 0.4);
+5. if no text colour is found — dark or light text with the greater WCAG
+   contrast;
 6. no background — white.
 
 `palette(...)` tokens in qss are resolved from the palette of the same theme.
@@ -309,7 +309,7 @@ X-LXQt-Need-Tray=true
 * `src/media.rs` — event-driven MPRIS: `PropertiesChanged` and `NameOwnerChanged`.
 * `tray-common` — theme/QSS/palette colour, the inotify hook, XDG paths, the
   single-instance lock and locale detection. It is fetched from crates.io as
-  `tray-common 0.1.1`.
+  `tray-common 0.1.2`.
 
 ## What has been verified
 

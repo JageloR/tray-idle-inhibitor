@@ -1,6 +1,6 @@
 [package]
 name = "tray-idle-inhibitor"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2021"
 description = "Tray applet: manual and automatic (MPRIS) idle inhibitor for labwc/wlroots"
 license = "MIT"
@@ -10,7 +10,7 @@ categories = ["gui"]
 rust-version = "1.87"
 
 [dependencies]
-tray-common = "0.1.1"
+tray-common = "0.1.2"
 ksni = "0.3"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.31", features = ["client", "unstable"] }
