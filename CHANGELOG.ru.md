@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-20
+
+### Добавлено
+
+- Наблюдение за `PrepareForSleep` и `NameOwnerChanged` logind: после
+  пробуждения перечитывается снапшот MPRIS; после перезапуска logind
+  пересоздаётся только logind-инхибитор.
+- `docs/DESIGN.md`: матрица угроз для wayland- и logind-инхибиторов и
+  описанный upstream-регресс `swayidle` 1.9.x с `BlockInhibited`.
+
+### Изменено
+
+- Установка из исходников копирует `config.toml` как `config.toml.example`,
+  как и AUR-пакет.
+- README: исправлены разделы про локаль, `swayidle` и установку.
+
 ## [0.1.7] - 2026-12-10
 
 ### Изменено

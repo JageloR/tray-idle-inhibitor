@@ -118,6 +118,10 @@ enum Event {
     Theme,
     /// SIGHUP: перечитать тему и (при авторежиме) медиа.
     Resync,
+    /// Система проснулась после сна.
+    Resume,
+    /// logind перезапустился: старый инхибитор больше не действует.
+    LogindRestarted,
     Quit,
 }
 
@@ -224,19 +228,22 @@ impl Tray for TrayApp {
 /// Оба инхибитора вместе: wayland — для композитора, logind — для swayidle
 /// и systemd (они смотрят `BlockInhibited`). Отпускаем синхронно.
 struct Hold {
-    _wayland: Option<wayland::Inhibitor>,
-    _logind: Option<logind::LogindInhibitor>,
+    wayland: Option<wayland::Inhibitor>,
+    logind: Option<logind::LogindInhibitor>,
 }
 
-async fn acquire() -> Option<Hold> {
-    let wayland = match wayland::Inhibitor::new() {
-        Ok(i) => Some(i),
-        Err(e) => {
-            eprintln!("tray-idle-inhibitor: wayland-инхибитор недоступен: {e}");
-            None
-        }
-    };
-    let logind = match logind::LogindInhibitor::acquire(
+impl Hold {
+    fn is_empty(&self) -> bool {
+        self.wayland.is_none() && self.logind.is_none()
+    }
+
+    async fn refresh_logind(&mut self) {
+        self.logind = acquire_logind().await;
+    }
+}
+
+async fn acquire_logind() -> Option<logind::LogindInhibitor> {
+    match logind::LogindInhibitor::acquire(
         "tray-idle-inhibitor",
         "Инхибитор сна включён пользователем",
     )
@@ -247,14 +254,22 @@ async fn acquire() -> Option<Hold> {
             eprintln!("tray-idle-inhibitor: logind-инхибитор недоступен: {e}");
             None
         }
+    }
+}
+
+async fn acquire() -> Option<Hold> {
+    let wayland = match wayland::Inhibitor::new() {
+        Ok(i) => Some(i),
+        Err(e) => {
+            eprintln!("tray-idle-inhibitor: wayland-инхибитор недоступен: {e}");
+            None
+        }
     };
+    let logind = acquire_logind().await;
     if wayland.is_none() && logind.is_none() {
         return None;
     }
-    Some(Hold {
-        _wayland: wayland,
-        _logind: logind,
-    })
+    Some(Hold { wayland, logind })
 }
 
 /// Итоговое желание держать инхибитор: ручной режим сильнее медиа,
@@ -318,11 +333,25 @@ impl Core {
 
     /// Исполнить решение: поднять оба инхибитора или отпустить.
     async fn apply(&mut self, playing: bool) {
+        // `playing` — агрегат «играет ли хоть один плеер», а не статус
+        // отдельного плеера: пауза одного из нескольких не снимает подавление.
         if !playing {
             self.audio_suppressed = false;
         }
         let want = want_inhibit(self.manual, playing, self.audio_suppressed);
         sync_holder(&mut self.holder, want).await;
+    }
+
+    /// Пересоздать logind-инхибитор после пробуждения/перезапуска logind,
+    /// сохранив wayland-инхибитор, если он ещё жив.
+    async fn refresh_logind(&mut self) {
+        let Some(holder) = self.holder.as_mut() else {
+            return;
+        };
+        holder.refresh_logind().await;
+        if holder.is_empty() {
+            self.holder = None;
+        }
     }
 
     /// Объявить фактическое состояние. Тема перечитывается здесь — перед
@@ -398,6 +427,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Питание: PrepareForSleep и перезапуск logind. После сна медиа могло
+    // измениться, а после рестарта logind старый fd уже не держит инхибитор.
+    {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            logind::watch(move |event| {
+                let event = match event {
+                    logind::PowerEvent::Resume => Event::Resume,
+                    logind::PowerEvent::Restarted => Event::LogindRestarted,
+                };
+                tx.send(event).is_ok()
+            })
+            .await;
+        });
+    }
+
     // Оформление: правка файлов темы — событие inotify, а не таймер.
     let _theme_watcher = {
         let tx = tx.clone();
@@ -418,6 +463,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     };
+
+    fn request_media_snapshot(tx: &UnboundedSender<Event>, auto: bool) {
+        if !auto {
+            return;
+        }
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let playing = media::any_playing().await;
+            let _ = tx.send(Event::Media(playing));
+        });
+    }
 
     // SIGHUP — ручной хук: перечитать тему и медиа, объявить заново.
     if let Ok(mut hup) = signal(SignalKind::hangup()) {
@@ -459,13 +515,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 core.color = opts.color();
                 // Перечитывание медиа — в отдельной задаче: зависший плеер
                 // не должен задерживать клики и объявление темы.
-                if opts.auto {
-                    let tx = tx.clone();
-                    tokio::spawn(async move {
-                        let playing = media::any_playing().await;
-                        let _ = tx.send(Event::Media(playing));
-                    });
-                }
+                request_media_snapshot(&tx, opts.auto);
+                core.apply(playing).await;
+            }
+            Event::Resume => {
+                core.color = opts.color();
+                // Существующий logind-fd переживает suspend; пересоздаём его
+                // только по NameOwnerChanged, когда logind действительно
+                // перезапустился.
+                request_media_snapshot(&tx, opts.auto);
+                core.apply(playing).await;
+            }
+            Event::LogindRestarted => {
+                core.refresh_logind().await;
                 core.apply(playing).await;
             }
             Event::Quit => break,

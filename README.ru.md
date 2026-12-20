@@ -16,10 +16,10 @@ English version: [README.md](README.md).
 Почему программа устроена именно так и что стоит знать, если соберётесь её
 доработать, — в [docs/DESIGN.md](docs/DESIGN.md).
 
-`--help` следует локали: русский текст при `ru_*` (по `LC_ALL` → `LC_MESSAGES` →
-`LANG`), все остальные локали получают английскую справку. Подписи трея и
-диагностика конфига переводятся так же. Полная документация — [README.md](README.md)
-(английский) и этот файл.
+`--help`, подсказка трея и меню следуют локали: русский текст при русской
+локали (`LANGUAGE` → `LC_ALL` → `LC_MESSAGES` → `LANG`), все остальные локали
+получают английский. Диагностика конфига переводится так же. Полная
+документация — [README.md](README.md) (английский) и этот файл.
 
 ## Скриншот
 
@@ -238,7 +238,7 @@ cargo build --release
 
 ```bash
 sudo install -Dm755 target/release/tray-idle-inhibitor /usr/local/bin/tray-idle-inhibitor
-sudo install -Dm644 config.toml /etc/xdg/tray-idle-inhibitor/config.toml
+sudo install -Dm644 config.toml /etc/xdg/tray-idle-inhibitor/config.toml.example
 sudo install -Dm644 tray-idle-inhibitor.desktop /etc/xdg/autostart/
 ```
 
@@ -321,11 +321,20 @@ X-LXQt-Need-Tray=true
 
 ## Ограничения, найденные на практике
 
-* `swayidle` 1.9.1 на этой машине не может прочитать свойство `BlockInhibited`
-  (в логе `Failed to parse get BlockInhibited property: Invalid argument`),
-  поэтому на logind-инхибитор он не реагирует и не печатает
-  `Not enabling timeouts: idle inhibitor found`. На системах с рабочим
-  `BlockInhibited` этот путь должен срабатывать.
-* Подавление таймаутов `swayidle` через wayland-инхибитор достоверно замерить
-  в интерактивной сессии не удалось: базовый прогон без инхибитора тоже
-  не срабатывал, пока в сессии была активность ввода.
+* `swayidle` 1.9.x не может прочитать свойство `BlockInhibited`
+  (`Failed to parse get BlockInhibited property: Invalid argument`). Это
+  upstream-регресс (swayidle PR #188), а не особенность машины: шина logind
+  подключается только при наличии `before-sleep`/`after-resume`/`idlehint`, а
+  `enable_timeouts()` вызывает `get_logind_idle_inhibit()` безусловно. Для
+  проверки помогает обходной путь: добавить в аргументы `swayidle`
+  `before-sleep 'true'`.
+* Upstream также считает использование logind idle-инхибиторов для подавления
+  таймаутов `swayidle` неправильным применением API и может убрать эту
+  интеграцию: idle-инхибитор должен блокировать системное idle-действие, а
+  `swayidle` отвечает за сессионный idle (блокировку экрана, DPMS). Не стоит
+  строить ожидания на том, что logind-путь подавит `swayidle`: wayland-путь —
+  правильный для сессионного idle, logind — для системного idle-действия.
+* Чтобы измерить таймауты `swayidle`, запускайте
+  `swayidle -w timeout 5 'touch /tmp/fired'` и не трогайте ввод 10 секунд, с
+  инхибитором и без. Базовый прогон при активности ввода недействителен: любое
+  нажатие сбрасывает idle-таймер.

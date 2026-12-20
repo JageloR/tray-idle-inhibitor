@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-20
+
+### Added
+
+- Watch `PrepareForSleep` and logind's `NameOwnerChanged`: after resume the
+  MPRIS snapshot is re-read; after a logind restart only the logind inhibitor
+  is recreated.
+- `docs/DESIGN.md`: threat matrix for the wayland and logind inhibitors, and
+  the documented `swayidle` 1.9.x `BlockInhibited` regression.
+
+### Changed
+
+- Installing from source copies `config.toml` as `config.toml.example`, matching
+  the AUR package.
+- README: locale, `swayidle`, and installation notes corrected.
+
 ## [0.1.7] - 2026-12-10
 
 ### Changed

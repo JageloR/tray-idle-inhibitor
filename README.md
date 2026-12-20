@@ -16,8 +16,8 @@ Left click on the icon — toggle. Right click — menu (status, toggle, quit).
 Why the program is built this way and what to know before changing it —
 [docs/DESIGN.md](docs/DESIGN.md).
 
-`--help` follows the locale: Russian under a Russian locale, English otherwise.
-The tray menu and status strings are English.
+`--help`, the tray tooltip and the menu follow the locale: Russian under a
+Russian locale, English otherwise.
 
 ## Screenshot
 
@@ -41,10 +41,20 @@ In two places at once, so that both the compositor and logind see it:
 2. **logind** — `org.freedesktop.login1.Manager.Inhibit("idle", …, "block")`.
    The lock lives as long as the file descriptor returned over D-Bus is open.
    This is the inhibitor that shows up in `systemd-inhibit --list` and in
-   `BlockInhibited`.
+   logind's `BlockInhibited` property.
+
+The two paths cover different threats and are not substitutes:
+
+| Mechanism | Protects against | Does not protect against |
+|---|---|---|
+| wayland | session idle: screen lock, DPMS, `swayidle` timeouts (wlroots) | system `IdleAction` |
+| logind | logind/system idle action (`IdleAction`, visible in `systemd-inhibit`) | `swayidle` timeouts; upstream considers that use of the API a bug |
 
 Both are raised and released in one operation (`Hold` in `src/main.rs`), so the
-icon and the real state never disagree.
+icon and the real state never disagree. The program watches
+`PrepareForSleep` and `NameOwnerChanged` for `org.freedesktop.login1`:
+after resume it re-reads the MPRIS snapshot, and if logind is restarted it
+recreates only the logind inhibitor (the wayland inhibitor stays alive).
 
 ## Media (like GNOME Caffeine)
 
@@ -228,7 +238,8 @@ theme and theme-override scenarios.
   labwc, sway, Hyprland, etc.).
 - A StatusNotifier host in the panel: `lxqt-panel`, `waybar` or another tray.
 - logind on the system D-Bus (`org.freedesktop.login1`) so the inhibitor is
-  visible to `systemctl`/`swayidle` in `BlockInhibited`.
+  visible in `systemd-inhibit --list`; `swayidle`'s logind check is buggy in
+  1.9.x and is not a stable API (see Limitations).
 - MPRIS on the D-Bus session bus — only for `--auto`; without the bus the
   program works but ignores media (the reason is printed to stderr once).
 
@@ -246,7 +257,7 @@ cargo build --release
 
 ```bash
 sudo install -Dm755 target/release/tray-idle-inhibitor /usr/local/bin/tray-idle-inhibitor
-sudo install -Dm644 config.toml /etc/xdg/tray-idle-inhibitor/config.toml
+sudo install -Dm644 config.toml /etc/xdg/tray-idle-inhibitor/config.toml.example
 sudo install -Dm644 tray-idle-inhibitor.desktop /etc/xdg/autostart/
 ```
 
@@ -328,11 +339,19 @@ Flash**, the documentation and the release plan — with the help of **GigaChat
 
 ## Limitations found in practice
 
-* `swayidle` 1.9.1 on this machine cannot read the `BlockInhibited` property
-  (`Failed to parse get BlockInhibited property: Invalid argument` in the log),
-  so it does not react to the logind inhibitor and does not print
-  `Not enabling timeouts: idle inhibitor found`. On systems with a working
-  `BlockInhibited` this path should work.
-* Suppressing `swayidle` timeouts through the wayland inhibitor could not be
-  measured reliably in an interactive session: a baseline run without the
-  inhibitor did not fire either while there was input activity in the session.
+* `swayidle` 1.9.x cannot read the `BlockInhibited` property
+  (`Failed to parse get BlockInhibited property: Invalid argument`). This is an
+  upstream regression (swayidle PR #188), not a property of a particular
+  machine: the logind bus is connected only when `before-sleep`/`after-resume`/
+  `idlehint` is configured, while `enable_timeouts()` calls
+  `get_logind_idle_inhibit()` unconditionally. Adding `before-sleep 'true'` to
+  the `swayidle` arguments is a workaround for testing.
+* Upstream also considers using logind idle inhibitors to suppress `swayidle`
+  timeouts a misuse of the API and may remove that integration: the idle
+  inhibitor is meant to block the system idle action, while `swayidle` handles
+  session idle (screen lock, DPMS). Do not build expectations on the logind
+  path suppressing `swayidle`; the wayland path is the supported one for
+  session idle, logind is for the system idle action.
+* To measure `swayidle` timeouts, run `swayidle -w timeout 5 'touch /tmp/fired'`
+  and do not touch input for 10 seconds, with and without the inhibitor. A
+  baseline run with input activity is invalid: any input resets the idle timer.
