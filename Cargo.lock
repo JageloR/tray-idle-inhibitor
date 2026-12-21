@@ -661,16 +661,16 @@ dependencies = [
 
 [[package]]
 name = "tray-common"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f974ed4a937491c3dc3b7cd41305607cafbce17019c25c9e9a80a04a64ba915"
+checksum = "06447e541b216b38fbdb12a24bd2a396b49fe9daa28f125379dc6a570736c2ec"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "tray-idle-inhibitor"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "futures-util",
  "ksni",

@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-21
+
+### Added
+
+- Detect a lost Wayland connection: if the compositor socket closes or errors,
+  the wayland inhibitor is recreated without touching the logind inhibitor.
+- Show per-backend status (`wayland: on/off, logind: on/off`) in the tooltip
+  and in a disabled menu item.
+- Theme watch health errors are reported to stderr via
+  `tray_common::watch::spawn_with_health`.
+
+### Changed
+
+- `tray-common 0.1.3` from crates.io.
+- The logind inhibitor's reason string follows the interface locale
+  (`locale::tr`).
+
 ## [0.1.9] - 2026-12-20
 
 ### Changed

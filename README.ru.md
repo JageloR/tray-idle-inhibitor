@@ -45,7 +45,13 @@ English version: [README.md](README.md).
    Именно этот инхибитор виден в `systemd-inhibit --list` и в `BlockInhibited`.
 
 Оба поднимаются и снимаются одной операцией (`Hold` в `src/main.rs`), поэтому
-иконка и реальное состояние не расходятся.
+иконка и реальное состояние не расходятся. Подсказка и неактивный пункт меню
+показывают бэкенды отдельно (`wayland: вкл/выкл, logind: вкл/выкл`). Программа
+следит за `PrepareForSleep` и `NameOwnerChanged` для `org.freedesktop.login1`:
+после пробуждения перечитывается снапшот MPRIS, при перезапуске logind
+пересоздаётся только logind-инхибитор (wayland-инхибитор остаётся жив).
+Если же закрывается или даёт ошибку сокет композитора, пересоздаётся только
+wayland-инхибитор, а logind остаётся активным.
 
 ## Медиа (как в GNOME Caffeine)
 
@@ -232,7 +238,7 @@ kvantum, Leech) — контраст от 9.8:1 до 19.0:1. Миграция 0.
 cargo build --release
 ```
 
-`tray-common 0.1.2` скачивается Cargo с crates.io; отдельный системный пакет
+`tray-common 0.1.3` скачивается Cargo с crates.io; отдельный системный пакет
 для него не нужен.
 
 ## Установка
@@ -283,7 +289,8 @@ X-LXQt-Need-Tray=true
 
 ## Устройство кода
 
-* `src/wayland.rs` — поверхность + буфер + `zwp_idle_inhibitor_v1`.
+* `src/wayland.rs` — поверхность + буфер + `zwp_idle_inhibitor_v1` и монитор
+  сокета, сообщающий об обрыве связи с композитором.
 * `src/logind.rs` — `Inhibit("idle")` на системном D-Bus, удержание fd.
 * `src/main.rs` — трей `ksni`, решение и объявление состояния, `Hold`.
 * `src/locale.rs` — справка и подписи на русском или английском по локали.
@@ -292,7 +299,7 @@ X-LXQt-Need-Tray=true
 * `src/media.rs` — событийный MPRIS: сигналы `PropertiesChanged` и `NameOwnerChanged`.
 * `tray-common` — цвет темы/QSS/палитры, inotify-хук, пути XDG, блокировка
   одного экземпляра и выбор локали. Скачивается с crates.io как
-  `tray-common 0.1.2`.
+  `tray-common 0.1.3`.
 
 ## Что проверено
 

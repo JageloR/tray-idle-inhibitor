@@ -122,6 +122,8 @@ enum Event {
     Resume,
     /// logind перезапустился: старый инхибитор больше не действует.
     LogindRestarted,
+    /// Wayland-соединение или композитор пропали.
+    WaylandLost(String),
     Quit,
 }
 
@@ -142,8 +144,23 @@ impl Inhibit {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Backends {
+    wayland: bool,
+    logind: bool,
+}
+
+fn on_off(value: bool) -> &'static str {
+    if value {
+        locale::tr("вкл", "on")
+    } else {
+        locale::tr("выкл", "off")
+    }
+}
+
 struct TrayApp {
     state: Inhibit,
+    backends: Backends,
     color: Rgb,
     tx: UnboundedSender<Event>,
 }
@@ -161,6 +178,14 @@ impl TrayApp {
             Inhibit::Active => locale::tr("Инхибитор включён", "Inhibitor on"),
             Inhibit::Idle => locale::tr("Сон разрешён", "Sleep allowed"),
         }
+    }
+
+    fn backend_summary(&self) -> String {
+        format!(
+            "wayland: {}, logind: {}",
+            on_off(self.backends.wayland),
+            on_off(self.backends.logind)
+        )
     }
 }
 
@@ -183,8 +208,9 @@ impl Tray for TrayApp {
             icon_pixmap: vec![self.icon()],
             title: "Idle Inhibitor".into(),
             description: format!(
-                "{}\n{}",
+                "{}\n{}\n{}",
                 self.label(),
+                self.backend_summary(),
                 locale::tr("ЛКМ — переключить", "Left click to toggle")
             ),
         }
@@ -198,6 +224,11 @@ impl Tray for TrayApp {
         vec![
             MenuItem::Standard(StandardItem {
                 label: format!("{}: {}", locale::tr("Статус", "Status"), self.label()),
+                enabled: false,
+                ..Default::default()
+            }),
+            MenuItem::Standard(StandardItem {
+                label: self.backend_summary(),
                 enabled: false,
                 ..Default::default()
             }),
@@ -225,8 +256,9 @@ impl Tray for TrayApp {
     }
 }
 
-/// Оба инхибитора вместе: wayland — для композитора, logind — для swayidle
-/// и systemd (они смотрят `BlockInhibited`). Отпускаем синхронно.
+/// Оба инхибитора вместе: wayland закрывает сессионный idle (экран, DPMS),
+/// logind — системное `IdleAction`; это разные механизмы, не дубли. Отпускаем
+/// синхронно.
 struct Hold {
     wayland: Option<wayland::Inhibitor>,
     logind: Option<logind::LogindInhibitor>,
@@ -240,12 +272,35 @@ impl Hold {
     async fn refresh_logind(&mut self) {
         self.logind = acquire_logind().await;
     }
+
+    fn clear_wayland(&mut self) {
+        self.wayland = None;
+    }
+
+    async fn refresh_wayland(&mut self, tx: &UnboundedSender<Event>) {
+        self.wayland = acquire_wayland(tx.clone());
+    }
+}
+
+fn acquire_wayland(tx: UnboundedSender<Event>) -> Option<wayland::Inhibitor> {
+    match wayland::Inhibitor::new(move || {
+        let _ = tx.send(Event::WaylandLost("wayland connection closed".into()));
+    }) {
+        Ok(i) => Some(i),
+        Err(e) => {
+            eprintln!("tray-idle-inhibitor: wayland-инхибитор недоступен: {e}");
+            None
+        }
+    }
 }
 
 async fn acquire_logind() -> Option<logind::LogindInhibitor> {
     match logind::LogindInhibitor::acquire(
         "tray-idle-inhibitor",
-        "Инхибитор сна включён пользователем",
+        locale::tr(
+            "Инхибитор сна включён пользователем",
+            "Sleep inhibitor enabled by the user",
+        ),
     )
     .await
     {
@@ -257,14 +312,8 @@ async fn acquire_logind() -> Option<logind::LogindInhibitor> {
     }
 }
 
-async fn acquire() -> Option<Hold> {
-    let wayland = match wayland::Inhibitor::new() {
-        Ok(i) => Some(i),
-        Err(e) => {
-            eprintln!("tray-idle-inhibitor: wayland-инхибитор недоступен: {e}");
-            None
-        }
-    };
+async fn acquire(tx: UnboundedSender<Event>) -> Option<Hold> {
+    let wayland = acquire_wayland(tx);
     let logind = acquire_logind().await;
     if wayland.is_none() && logind.is_none() {
         return None;
@@ -291,9 +340,9 @@ fn toggle_state(active: bool, playing: bool) -> (bool, bool) {
 }
 
 /// Привести состояние к want: поднять оба инхибитора или снять.
-async fn sync_holder(holder: &mut Option<Hold>, want: bool) {
+async fn sync_holder(holder: &mut Option<Hold>, want: bool, tx: UnboundedSender<Event>) {
     match (want, holder.is_some()) {
-        (true, false) => *holder = acquire().await,
+        (true, false) => *holder = acquire(tx).await,
         (false, true) => *holder = None,
         _ => {}
     }
@@ -307,6 +356,9 @@ struct Core {
     /// Ручное выключение подавляет auto, пока медиа не остановится.
     audio_suppressed: bool,
     holder: Option<Hold>,
+    tx: UnboundedSender<Event>,
+    /// Что уже объявлено: иконка и подпись строятся только из этих значений.
+    announced_backends: Backends,
     /// Текущий цвет: читается при старте, по хуку темы и, если включён
     /// `theme_recheck`, перед объявлением состояния.
     color: Rgb,
@@ -316,11 +368,13 @@ struct Core {
 }
 
 impl Core {
-    fn new(start_on: bool, color: Rgb) -> Self {
+    fn new(start_on: bool, color: Rgb, tx: UnboundedSender<Event>) -> Self {
         Self {
             manual: start_on,
             audio_suppressed: false,
             holder: None,
+            tx,
+            announced_backends: Backends::default(),
             color,
             announced: Inhibit::Idle,
             announced_color: color,
@@ -331,6 +385,15 @@ impl Core {
         self.holder.is_some()
     }
 
+    fn backends(&self) -> Backends {
+        self.holder
+            .as_ref()
+            .map_or(Backends::default(), |holder| Backends {
+                wayland: holder.wayland.is_some(),
+                logind: holder.logind.is_some(),
+            })
+    }
+
     /// Исполнить решение: поднять оба инхибитора или отпустить.
     async fn apply(&mut self, playing: bool) {
         // `playing` — агрегат «играет ли хоть один плеер», а не статус
@@ -339,7 +402,22 @@ impl Core {
             self.audio_suppressed = false;
         }
         let want = want_inhibit(self.manual, playing, self.audio_suppressed);
-        sync_holder(&mut self.holder, want).await;
+        sync_holder(&mut self.holder, want, self.tx.clone()).await;
+    }
+
+    /// Пересоздать wayland-инхибитор после обрыва соединения с композитором,
+    /// сохранив logind-инхибитор.
+    async fn wayland_lost(&mut self) {
+        let Some(holder) = self.holder.as_mut() else {
+            return;
+        };
+        holder.clear_wayland();
+        // Соединение с композитором могло оборваться при его перезапуске:
+        // пересоздаём wayland-инхибитор, logind-инхибитор не трогаем.
+        holder.refresh_wayland(&self.tx).await;
+        if holder.is_empty() {
+            self.holder = None;
+        }
     }
 
     /// Пересоздать logind-инхибитор после пробуждения/перезапуска logind,
@@ -358,15 +436,21 @@ impl Core {
     /// объявлением, а не по таймеру. Если ничего не изменилось, объявления нет.
     async fn declare(&mut self, handle: &Handle<TrayApp>) {
         let state = Inhibit::from_active(self.active());
-        if state == self.announced && self.color == self.announced_color {
+        let backends = self.backends();
+        if state == self.announced
+            && self.color == self.announced_color
+            && backends == self.announced_backends
+        {
             return;
         }
         self.announced = state;
         self.announced_color = self.color;
+        self.announced_backends = backends;
         let color = self.color;
         handle
             .update(move |t: &mut TrayApp| {
                 t.state = state;
+                t.backends = backends;
                 t.color = color;
             })
             .await;
@@ -408,16 +492,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // чтобы иконка с первого кадра совпадала с реальностью.
     let mut playing = opts.auto && media::any_playing().await;
     let color = opts.color();
-    let mut core = Core::new(opts.start_on, color);
+    let mut core = Core::new(opts.start_on, color, tx.clone());
     core.apply(playing).await;
 
     let tray = TrayApp {
         state: Inhibit::from_active(core.active()),
+        backends: core.backends(),
         color,
         tx: tx.clone(),
     };
     let handle = tray.spawn().await?;
     core.announced = Inhibit::from_active(core.active());
+    core.announced_backends = core.backends();
 
     // Медиа: подписка на MPRIS, а не опрос. Изменение приходит сигналом.
     if opts.auto {
@@ -447,11 +533,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _theme_watcher = {
         let tx = tx.clone();
         let watch_theme = opts.theme.clone();
-        match tray_common::watch::spawn(
+        match tray_common::watch::spawn_with_health(
             move || watch_theme.watch_dirs(),
             move || {
                 let _ = tx.send(Event::Theme);
             },
+            |error| eprintln!("tray-idle-inhibitor: наблюдение за темой: {error}"),
         ) {
             Ok(watcher) => Some(watcher),
             Err(e) => {
@@ -528,6 +615,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::LogindRestarted => {
                 core.refresh_logind().await;
+                core.apply(playing).await;
+            }
+            Event::WaylandLost(reason) => {
+                eprintln!("tray-idle-inhibitor: wayland-соединение потеряно: {reason}");
+                core.wayland_lost().await;
                 core.apply(playing).await;
             }
             Event::Quit => break,

@@ -6,7 +6,8 @@
 //! буфера wlroots пропускает. Waybar вешает инхибитор на поверхность бара
 //! (она видимая), нам нужна собственная невидимая: 1×1 прозрачный буфер.
 
-use std::os::fd::{AsFd, FromRawFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::thread::JoinHandle;
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_registry::WlRegistry;
@@ -94,15 +95,35 @@ impl Dispatch<WlRegistry, ()> for State {
 pub struct Inhibitor {
     conn: Connection,
     _queue: wayland_client::EventQueue<State>,
+    _watch: Watch,
     // Держим поверхность и буфер живыми: без них инхибитор потеряет силу.
     _surface: WlSurface,
     _buffer: WlBuffer,
     _inhibitor: ZwpIdleInhibitorV1,
 }
 
+struct Watch {
+    shutdown: OwnedFd,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let byte = 1u8;
+        unsafe {
+            libc::write(self.shutdown.as_raw_fd(), (&byte as *const u8).cast(), 1);
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 impl Inhibitor {
     /// Создать инхибитор. Ошибкой будет отсутствие wayland или протокола.
-    pub fn new() -> Result<Self, String> {
+    /// `on_lost` вызывается из отдельного потока, когда сокет композитора
+    /// закрывается (рестарт или падение композитора).
+    pub fn new(on_lost: impl FnOnce() + Send + 'static) -> Result<Self, String> {
         let conn = Connection::connect_to_env().map_err(|e| format!("wayland: {e}"))?;
         let mut queue = conn.new_event_queue();
         let qh = queue.handle();
@@ -141,13 +162,70 @@ impl Inhibitor {
             .roundtrip(&mut state)
             .map_err(|e| format!("wayland dispatch: {e}"))?;
 
+        let (shutdown_read, shutdown_write) = shutdown_pipe().map_err(|e| e.to_string())?;
+        let watch_conn = conn.clone();
+        let thread = std::thread::Builder::new()
+            .name("wayland-watch".into())
+            .spawn(move || watch_connection(watch_conn, shutdown_read, on_lost))
+            .map_err(|e| format!("wayland watcher: {e}"))?;
+
         Ok(Self {
             conn,
             _queue: queue,
+            _watch: Watch {
+                shutdown: shutdown_write,
+                thread: Some(thread),
+            },
             _surface: surface,
             _buffer: buffer,
             _inhibitor: inhibitor,
         })
+    }
+}
+
+fn shutdown_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds = [0i32; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let read = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+    let write = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+    Ok((read, write))
+}
+
+fn watch_connection(conn: Connection, shutdown: OwnedFd, on_lost: impl FnOnce()) {
+    let conn_fd = conn.as_fd().as_raw_fd();
+    let shutdown_fd = shutdown.as_raw_fd();
+    loop {
+        let mut fds = [
+            libc::pollfd {
+                fd: conn_fd,
+                events: libc::POLLRDHUP,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: shutdown_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        let ret = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+        if ret < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            on_lost();
+            return;
+        }
+        if fds[1].revents != 0 {
+            return;
+        }
+        if fds[0].revents & (libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+            || conn.backend().last_error().is_some()
+        {
+            on_lost();
+            return;
+        }
     }
 }
 

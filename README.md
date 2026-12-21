@@ -51,10 +51,13 @@ The two paths cover different threats and are not substitutes:
 | logind | logind/system idle action (`IdleAction`, visible in `systemd-inhibit`) | `swayidle` timeouts; upstream considers that use of the API a bug |
 
 Both are raised and released in one operation (`Hold` in `src/main.rs`), so the
-icon and the real state never disagree. The program watches
-`PrepareForSleep` and `NameOwnerChanged` for `org.freedesktop.login1`:
-after resume it re-reads the MPRIS snapshot, and if logind is restarted it
-recreates only the logind inhibitor (the wayland inhibitor stays alive).
+icon and the real state never disagree. The tooltip and a disabled menu item
+show each backend separately (`wayland: on/off, logind: on/off`). The program
+watches `PrepareForSleep` and `NameOwnerChanged` for
+`org.freedesktop.login1`: after resume it re-reads the MPRIS snapshot, and if
+logind is restarted it recreates only the logind inhibitor (the wayland
+inhibitor stays alive). Conversely, when the compositor socket closes or
+errors, only the wayland inhibitor is recreated and logind stays active.
 
 ## Media (like GNOME Caffeine)
 
@@ -301,7 +304,8 @@ X-LXQt-Need-Tray=true
 
 ## Code layout
 
-* `src/wayland.rs` — surface + buffer + `zwp_idle_inhibitor_v1`.
+* `src/wayland.rs` — surface + buffer + `zwp_idle_inhibitor_v1`, plus a socket
+  monitor that reports a compositor disconnect.
 * `src/logind.rs` — `Inhibit("idle")` on the system D-Bus, holds the fd.
 * `src/main.rs` — the `ksni` tray, the decision and state announcement, `Hold`.
 * `src/config.rs` — reading and merging `config.toml` (XDG), value checks.
@@ -309,7 +313,7 @@ X-LXQt-Need-Tray=true
 * `src/media.rs` — event-driven MPRIS: `PropertiesChanged` and `NameOwnerChanged`.
 * `tray-common` — theme/QSS/palette colour, the inotify hook, XDG paths, the
   single-instance lock and locale detection. It is fetched from crates.io as
-  `tray-common 0.1.2`.
+  `tray-common 0.1.3`.
 
 ## What has been verified
 
