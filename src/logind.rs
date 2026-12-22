@@ -19,11 +19,8 @@ use zbus::{Connection, MatchRule, Message, MessageStream};
 /// Держит logind-инхибитор. Пока объект жив, `BlockInhibited` содержит `idle`.
 pub struct LogindInhibitor {
     /// fd держим только ради удержания блокировки.
-    fd: OwnedFd,
+    _fd: OwnedFd,
 }
-
-// OwnedFd — Send; соединение не храним, оно нужно только на время вызова.
-unsafe impl Send for LogindInhibitor {}
 
 impl LogindInhibitor {
     pub async fn acquire(who: &str, why: &str) -> Result<Self, String> {
@@ -51,14 +48,7 @@ impl LogindInhibitor {
         if unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_GETFD) } < 0 {
             return Err("Inhibit вернул невалидный fd".into());
         }
-        Ok(Self { fd: owned })
-    }
-}
-
-impl Drop for LogindInhibitor {
-    fn drop(&mut self) {
-        // Закрытие fd и есть снятие блокировки; флаг лишь для читаемости намерения.
-        let _ = self.fd.as_raw_fd();
+        Ok(Self { _fd: owned })
     }
 }
 

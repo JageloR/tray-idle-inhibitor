@@ -670,7 +670,7 @@ dependencies = [
 
 [[package]]
 name = "tray-idle-inhibitor"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "futures-util",
  "ksni",

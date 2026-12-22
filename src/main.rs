@@ -10,6 +10,7 @@ use ksni::menu::StandardItem;
 use ksni::{Handle, Icon, MenuItem, ToolTip, Tray, TrayMethods};
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio::time::{sleep, Duration};
 use tray_common::Theme;
 
 /// Итоговые настройки запуска: конфиг, поверх него флаги командной строки.
@@ -124,6 +125,8 @@ enum Event {
     LogindRestarted,
     /// Wayland-соединение или композитор пропали.
     WaylandLost(String),
+    /// Плановая попытка вернуть wayland-инхибитор.
+    WaylandRetry,
     Quit,
 }
 
@@ -339,6 +342,11 @@ fn toggle_state(active: bool, playing: bool) -> (bool, bool) {
     }
 }
 
+/// Следующая пауза переподключения Wayland: 1 → 2 → … → 60 с.
+fn next_wayland_backoff(current: Duration) -> Duration {
+    current.saturating_mul(2).min(Duration::from_secs(60))
+}
+
 /// Привести состояние к want: поднять оба инхибитора или снять.
 async fn sync_holder(holder: &mut Option<Hold>, want: bool, tx: UnboundedSender<Event>) {
     match (want, holder.is_some()) {
@@ -357,6 +365,13 @@ struct Core {
     audio_suppressed: bool,
     holder: Option<Hold>,
     tx: UnboundedSender<Event>,
+    /// Пауза до следующей попытки переподключения wayland.
+    wayland_backoff: Duration,
+    /// Таймер WaylandRetry уже запущен.
+    wayland_retry_scheduled: bool,
+    /// В этой сессии wayland-инхибитор уже работал; без этого не долбимся
+    /// в композитор без протокола (например, GNOME).
+    wayland_ever_active: bool,
     /// Что уже объявлено: иконка и подпись строятся только из этих значений.
     announced_backends: Backends,
     /// Текущий цвет: читается при старте, по хуку темы и, если включён
@@ -374,6 +389,9 @@ impl Core {
             audio_suppressed: false,
             holder: None,
             tx,
+            wayland_backoff: Duration::from_secs(1),
+            wayland_retry_scheduled: false,
+            wayland_ever_active: false,
             announced_backends: Backends::default(),
             color,
             announced: Inhibit::Idle,
@@ -403,21 +421,63 @@ impl Core {
         }
         let want = want_inhibit(self.manual, playing, self.audio_suppressed);
         sync_holder(&mut self.holder, want, self.tx.clone()).await;
+        if self.backends().wayland {
+            self.wayland_ever_active = true;
+        }
+        if want {
+            self.schedule_wayland_retry();
+        }
     }
 
-    /// Пересоздать wayland-инхибитор после обрыва соединения с композитором,
-    /// сохранив logind-инхибитор.
-    async fn wayland_lost(&mut self) {
-        let Some(holder) = self.holder.as_mut() else {
+    /// Запланировать одну попытку вернуть wayland-инхибитор, если он уже
+    /// работал в этой сессии и сейчас отсутствует.
+    fn schedule_wayland_retry(&mut self) {
+        if self.wayland_retry_scheduled || !self.wayland_ever_active {
+            return;
+        }
+        let Some(holder) = self.holder.as_ref() else {
             return;
         };
+        if holder.wayland.is_some() {
+            return;
+        }
+        let delay = self.wayland_backoff;
+        self.wayland_retry_scheduled = true;
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            sleep(delay).await;
+            let _ = tx.send(Event::WaylandRetry);
+        });
+        self.wayland_backoff = next_wayland_backoff(delay);
+    }
+
+    /// Попробовать вернуть wayland-инхибитор после обрыва, сохранив
+    /// logind-инхибитор. При неудаче планируется следующая попытка с
+    /// нарастающей паузой — композитор может подняться не сразу.
+    async fn retry_wayland(&mut self) {
+        let Some(holder) = self.holder.as_mut() else {
+            self.wayland_backoff = Duration::from_secs(1);
+            return;
+        };
+        if holder.wayland.is_some() {
+            self.wayland_ever_active = true;
+            self.wayland_backoff = Duration::from_secs(1);
+            return;
+        }
         holder.clear_wayland();
         // Соединение с композитором могло оборваться при его перезапуске:
         // пересоздаём wayland-инхибитор, logind-инхибитор не трогаем.
         holder.refresh_wayland(&self.tx).await;
+        if holder.wayland.is_some() {
+            self.wayland_ever_active = true;
+            self.wayland_backoff = Duration::from_secs(1);
+            return;
+        }
         if holder.is_empty() {
             self.holder = None;
+            return;
         }
+        self.schedule_wayland_retry();
     }
 
     /// Пересоздать logind-инхибитор после пробуждения/перезапуска logind,
@@ -603,6 +663,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Перечитывание медиа — в отдельной задаче: зависший плеер
                 // не должен задерживать клики и объявление темы.
                 request_media_snapshot(&tx, opts.auto);
+                core.retry_wayland().await;
                 core.apply(playing).await;
             }
             Event::Resume => {
@@ -619,8 +680,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::WaylandLost(reason) => {
                 eprintln!("tray-idle-inhibitor: wayland-соединение потеряно: {reason}");
-                core.wayland_lost().await;
+                core.retry_wayland().await;
                 core.apply(playing).await;
+            }
+            Event::WaylandRetry => {
+                core.wayland_retry_scheduled = false;
+                core.retry_wayland().await;
             }
             Event::Quit => break,
         }
@@ -689,6 +754,22 @@ mod tests {
     fn manual_off_suppresses_auto_until_playback_stops() {
         assert!(!want_inhibit(false, true, true));
         assert!(want_inhibit(false, true, false));
+    }
+
+    #[test]
+    fn wayland_backoff_doubles_up_to_cap() {
+        assert_eq!(
+            next_wayland_backoff(Duration::from_secs(1)),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            next_wayland_backoff(Duration::from_secs(30)),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            next_wayland_backoff(Duration::from_secs(60)),
+            Duration::from_secs(60)
+        );
     }
 
     #[test]

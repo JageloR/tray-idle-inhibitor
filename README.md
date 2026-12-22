@@ -57,7 +57,10 @@ watches `PrepareForSleep` and `NameOwnerChanged` for
 `org.freedesktop.login1`: after resume it re-reads the MPRIS snapshot, and if
 logind is restarted it recreates only the logind inhibitor (the wayland
 inhibitor stays alive). Conversely, when the compositor socket closes or
-errors, only the wayland inhibitor is recreated and logind stays active.
+errors, only the wayland inhibitor is recreated and logind stays active; if the
+compositor is still down, retries continue with a 1→60 s backoff (only if
+Wayland had worked earlier in this session) and `SIGHUP` also attempts an
+immediate reconnect. While disconnected the tooltip shows `wayland: off`.
 
 ## Media (like GNOME Caffeine)
 
@@ -302,10 +305,14 @@ Terminal=false
 X-LXQt-Need-Tray=true
 ```
 
+The packaged autostart file also sets `X-GNOME-Only-Show-In=LXQt;` so GNOME
+does not start the inhibitor in its degraded logind-only mode; bare labwc and
+other session managers ignore that GNOME-specific key.
+
 ## Code layout
 
 * `src/wayland.rs` — surface + buffer + `zwp_idle_inhibitor_v1`, plus a socket
-  monitor that reports a compositor disconnect.
+  monitor that reports a compositor disconnect; `main.rs` retries with backoff.
 * `src/logind.rs` — `Inhibit("idle")` on the system D-Bus, holds the fd.
 * `src/main.rs` — the `ksni` tray, the decision and state announcement, `Hold`.
 * `src/config.rs` — reading and merging `config.toml` (XDG), value checks.
@@ -317,10 +324,10 @@ X-LXQt-Need-Tray=true
 
 ## What has been verified
 
-* `cargo test` — 22 tests (config merging, icon pixels, the "manual beats auto"
+* `cargo test` — 23 tests (config merging, icon pixels, the "manual beats auto"
   rule, the default automatic mode and `noauto`, the `theme_recheck` option and
-  flag parsing, MPRIS aggregation, help selection by locale). The colour,
-  inotify and lock tests live in `tray-common`.
+  flag parsing, MPRIS aggregation, help selection by locale, reconnect
+  backoff). The colour, inotify and lock tests live in `tray-common`.
 * Creating the wayland inhibitor: under `WAYLAND_DEBUG=1` the requests go in
   the right order — `create_surface → create_pool(4) → create_buffer(1×1,
   Argb8888) → attach → commit → create_inhibitor`.

@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-22
+
+### Added
+
+- Retry the Wayland inhibitor with a 1→60 s backoff after a lost connection
+  while the logind inhibitor stays active. Retries only run if Wayland worked
+  earlier in the session, so compositors without the protocol do not cause
+  periodic retries; SIGHUP/Resync also attempts an immediate reconnect.
+- `X-GNOME-Only-Show-In=LXQt;` in the autostart file prevents a degraded
+  GNOME autostart without restricting bare labwc sessions.
+- CI verifies the declared MSRV (1.87) along with stable.
+
+### Changed
+
+- Removed the redundant `unsafe impl Send` and the no-op `Drop` from
+  `LogindInhibitor` (`OwnedFd` is `Send` and closes on drop by itself).
+
 ## [0.1.10] - 2026-12-21
 
 ### Added
