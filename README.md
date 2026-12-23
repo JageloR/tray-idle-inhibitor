@@ -305,9 +305,9 @@ Terminal=false
 X-LXQt-Need-Tray=true
 ```
 
-The packaged autostart file also sets `X-GNOME-Only-Show-In=LXQt;` so GNOME
-does not start the inhibitor in its degraded logind-only mode; bare labwc and
-other session managers ignore that GNOME-specific key.
+The packaged autostart file also sets `NotShowIn=GNOME;` so GNOME does not
+start the inhibitor in its degraded logind-only mode; bare labwc and sway keep
+autostarting it according to the standard XDG desktop-entry rules.
 
 ## Code layout
 

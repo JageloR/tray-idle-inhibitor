@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-23
+
+### Fixed
+
+- `WaylandLost` now clears the stale wayland inhibitor before retrying;
+  without that the retry guard treated a dead object as alive and never
+  reconnected.
+- Autostart uses the standard `NotShowIn=GNOME;` key instead of the
+  nonexistent `X-GNOME-Only-Show-In`.
+
 ## [0.1.11] - 2026-12-22
 
 ### Added

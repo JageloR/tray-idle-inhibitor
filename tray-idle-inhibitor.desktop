@@ -7,4 +7,4 @@ Icon=coffee
 Terminal=false
 Categories=Utility;
 X-LXQt-Need-Tray=true
-X-GNOME-Only-Show-In=LXQt;
+NotShowIn=GNOME;

@@ -451,6 +451,16 @@ impl Core {
         self.wayland_backoff = next_wayland_backoff(delay);
     }
 
+    /// Снять заведомо мёртвый wayland-инхибитор после обрыва и попробовать
+    /// подключиться заново. Очистка обязательна до `retry_wayland`: иначе
+    /// guard «wayland уже есть» примет stale-объект за здоровый.
+    async fn wayland_lost(&mut self) {
+        if let Some(holder) = self.holder.as_mut() {
+            holder.clear_wayland();
+        }
+        self.retry_wayland().await;
+    }
+
     /// Попробовать вернуть wayland-инхибитор после обрыва, сохранив
     /// logind-инхибитор. При неудаче планируется следующая попытка с
     /// нарастающей паузой — композитор может подняться не сразу.
@@ -464,7 +474,6 @@ impl Core {
             self.wayland_backoff = Duration::from_secs(1);
             return;
         }
-        holder.clear_wayland();
         // Соединение с композитором могло оборваться при его перезапуске:
         // пересоздаём wayland-инхибитор, logind-инхибитор не трогаем.
         holder.refresh_wayland(&self.tx).await;
@@ -680,7 +689,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::WaylandLost(reason) => {
                 eprintln!("tray-idle-inhibitor: wayland-соединение потеряно: {reason}");
-                core.retry_wayland().await;
+                core.wayland_lost().await;
                 core.apply(playing).await;
             }
             Event::WaylandRetry => {
